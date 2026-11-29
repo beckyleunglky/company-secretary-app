@@ -135,8 +135,9 @@ def get_recent_ops_chat(logs_rows):
 
 
 
+
 # === [PART 2/6] START ===
-# 功能：過去365日明細修剪、關鍵字搜尋、本月統計與未來7日共用日程格式化引擎
+# 功能：過去365日明細修剪、關鍵字搜尋、本月統計與未來7日共用日程格式化引擎（已修正tuple拆包）
 def get_all_history_trimmed(history, cur_date):
     try:
         cutoff = (datetime.strptime(cur_date, "%Y-%m-%d") - timedelta(days=365)).strftime("%Y-%m-%d")
@@ -199,8 +200,8 @@ def compute_cf_stats(history, cur_date):
                 purch_month += amt
                 purch_by_dept[dept] = purch_by_dept.get(dept, 0.0) + amt
 
-    m_lines = [f"{k}, {v}, ${fmt_money(v)}" for k, v in maint_by_dept.items()] or ["無紀錄, 0, $0"]
-    p_lines = [f"{k}, ${fmt_money(v)}" for k, v in purch_by_dept.items()] or ["無紀錄, $0"]
+    m_lines = [f"{k}, {cnt}, ${fmt_money(amt)}" for k, (cnt, amt) in maint_by_dept.items()] or ["無紀錄, 0, $0"]
+    p_lines = [f"{k}, ${fmt_money(amt)}" for k, amt in purch_by_dept.items()] or ["無紀錄, $0"]
     summary_txt = f"維修:${fmt_money(maint_month)}\n採購:${fmt_money(purch_month)}\n合共:${fmt_money(maint_month + purch_month)}\n\n維修\n" + "\n".join(m_lines) + "\n\n採購\n" + "\n".join(p_lines)
     return {"summary_txt": summary_txt, "maint_all_time": round(maint_total, 1), "purch_all_time": round(purch_total, 1)}
 
@@ -217,7 +218,7 @@ def format_upcoming_cal(events, cur_date):
                 title = ev.get("title", "").strip()
                 if not ev.get("all_day"):
                     t_str = st.strftime("%H:%M")
-                    title = f"{title.split(':', 1)}: {t_str} {title.split(':', 1).strip()}" if ":" in title else f"{t_str} {title}"
+                    title = f"{title.split(':', 1)[0]}: {t_str} {title.split(':', 1)[1].strip()}" if ":" in title else f"{t_str} {title}"
                 grouped.setdefault(d_key, []).append(title)
         except Exception:
             continue
