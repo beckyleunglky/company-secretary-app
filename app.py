@@ -42,8 +42,8 @@
 
 
 
-# === [PART 1/5] START ===
-# 功能：基礎設定、日期數值標準化、GAS 試算表並發讀取與 ops_logs 雲端記憶操作
+# === [PART 1/6] START ===
+# 功能：開端設定、GAS 試算表與共用 Google Calendar 讀寫引擎及 ops_logs 雲端記憶
 import os, re, json, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -81,9 +81,11 @@ def parse_num(val):
 
 def fetch_sheet(name):
     try:
-        r = requests.get(GAS_WEBAPP_URL, params={"sheet": name}, timeout=12)
+        params = {"action": "get_cal"} if name == "Calendar" else {"sheet": name}
+        r = requests.get(GAS_WEBAPP_URL, params=params, timeout=12)
         if r.status_code == 200:
             d = r.json()
+            if name == "Calendar": return name, d.get("events", []) if isinstance(d, dict) else []
             if isinstance(d, list): return name, d
             if isinstance(d, dict): return name, d.get("values") or d.get("data") or []
     except Exception:
@@ -91,8 +93,8 @@ def fetch_sheet(name):
     return name, []
 
 def read_all_sheets():
-    sheets = ["Maintenance", "Purchasing", "ops_logs"]
-    with ThreadPoolExecutor(max_workers=3) as ex:
+    sheets = ["Maintenance", "Purchasing", "ops_logs", "Calendar"]
+    with ThreadPoolExecutor(max_workers=4) as ex:
         return dict(ex.map(fetch_sheet, sheets))
 
 def write_rows(sheet, rows):
@@ -101,6 +103,14 @@ def write_rows(sheet, rows):
             if not rows: return True
             res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet, "rows": rows}, timeout=15)
             return res.status_code == 200
+        except Exception:
+            return False
+
+def exec_cal_action(payload):
+    with WRITE_LOCK:
+        try:
+            res = requests.post(GAS_WEBAPP_URL, json=payload, timeout=15)
+            return res.status_code == 200 and res.json().get("ok", False)
         except Exception:
             return False
 
@@ -117,12 +127,14 @@ def get_recent_ops_chat(logs_rows):
         valid.append(f"{role}: {str(col(r, 1)).strip()}")
         if len(valid) >= 12: break
     return "\n".join(reversed(valid))
-# === [PART 1/5] END ===
+# === [PART 1/6] END ===
+
+
 
 
 
 # === [PART 2/6] START ===
-# 功能：過去365日明細修剪、關鍵字搜尋與本月精準格式統計（修正 Tuple 拆包錯誤）
+# 功能：過去365日明細修剪、關鍵字搜尋、本月統計與未來7日共用日程格式化引擎
 def get_all_history_trimmed(history, cur_date):
     try:
         cutoff = (datetime.strptime(cur_date, "%Y-%m-%d") - timedelta(days=365)).strftime("%Y-%m-%d")
@@ -185,21 +197,37 @@ def compute_cf_stats(history, cur_date):
                 purch_month += amt
                 purch_by_dept[dept] = purch_by_dept.get(dept, 0.0) + amt
 
-    m_lines = [f"{k}, {v[0]}, ${fmt_money(v[1])}" for k, v in maint_by_dept.items()] or ["無紀錄, 0, $0"]
+    m_lines = [f"{k}, {v}, ${fmt_money(v)}" for k, v in maint_by_dept.items()] or ["無紀錄, 0, $0"]
     p_lines = [f"{k}, ${fmt_money(v)}" for k, v in purch_by_dept.items()] or ["無紀錄, $0"]
-    summary_txt = (
-        f"維修:${fmt_money(maint_month)}\n"
-        f"採購:${fmt_money(purch_month)}\n"
-        f"合共:${fmt_money(maint_month + purch_month)}\n\n"
-        f"維修\n" + "\n".join(m_lines) + "\n\n"
-        f"採購\n" + "\n".join(p_lines)
-    )
-    return {
-        "summary_txt": summary_txt,
-        "maint_all_time": round(maint_total, 1),
-        "purch_all_time": round(purch_total, 1)
-    }
+    summary_txt = f"維修:${fmt_money(maint_month)}\n採購:${fmt_money(purch_month)}\n合共:${fmt_money(maint_month + purch_month)}\n\n維修\n" + "\n".join(m_lines) + "\n\n採購\n" + "\n".join(p_lines)
+    return {"summary_txt": summary_txt, "maint_all_time": round(maint_total, 1), "purch_all_time": round(purch_total, 1)}
+
+def format_upcoming_cal(events, cur_date):
+    hk_tz = pytz.timezone("Asia/Hong_Kong")
+    base_dt = datetime.strptime(cur_date, "%Y-%m-%d")
+    end_dt = base_dt + timedelta(days=7)
+    grouped = {}
+    for ev in (events or []):
+        try:
+            st = datetime.fromisoformat(ev.get("start", "").replace("Z", "+00:00")).astimezone(hk_tz)
+            d_key = st.strftime("%Y-%m-%d")
+            if cur_date <= d_key < end_dt.strftime("%Y-%m-%d"):
+                title = ev.get("title", "").strip()
+                if not ev.get("all_day"):
+                    t_str = st.strftime("%H:%M")
+                    title = f"{title.split(':', 1)}: {t_str} {title.split(':', 1).strip()}" if ":" in title else f"{t_str} {title}"
+                grouped.setdefault(d_key, []).append(title)
+        except Exception:
+            continue
+    if not grouped: return "📅 未來 7 日暫無已安排日程。"
+    out = []
+    for d_key in sorted(grouped.keys()):
+        dt_obj = datetime.strptime(d_key, "%Y-%m-%d")
+        header = f"{dt_obj.day} {dt_obj.strftime('%b (%a)')}"
+        out.append(header + "\n" + "\n".join(grouped[d_key]))
+    return "\n\n".join(out)
 # === [PART 2/6] END ===
+
 
 
 
@@ -287,22 +315,20 @@ def run_ocr(text, img_b64_list):
 
 
 # === [PART 4/6] START ===
-# 功能：CF_PROMPT 結構化行政指令（Maintenance 6欄、Purchasing 6欄）、本月統計與預覽入表
-CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
-{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "reply": ""}
+# 功能：CF_PROMPT 結構化指令（支援試算表入表及 Google Calendar 新增/改期/刪除預覽）
+CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫及共用 Google Calendar）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
+{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "reply": ""}
 規則：
-1. Maintenance 維修表（嚴格 6 欄）：日期(YYYY-MM-DD) | 維修部門 | 項目 | 位置 | 費用(純數字如 450 或 0) | 維修人。
-   - 必填欄位：維修部門、項目、費用、維修人（「位置」為選填，若無提供填 "" 空字串，絕不列入 missing；若「免費」或「內部維修」費用填 0；日期預設系統今日日期）。
-2. Purchasing 採購表（嚴格 6 欄）：日期(YYYY-MM-DD) | 部門 | 項目 | 數量(純數字) | 單價(純數字) | 總金額(純數字)。
-   - 必填欄位：部門、項目、數量、單價、總金額（日期預設系統今日日期）。只要提供「數量＋單價」或「數量＋總金額」，必須自動互相計算補齊另一欄，絕不列入 missing；若連單價同總金額都無寫，將「單價/總金額」列入 missing。
-3. 若用戶同時報告多項維修/採購（或單據相片含多項），可於 rows 輸出多列，或同時輸出兩張表的 writes。
-4. 若用戶正在補充剛才漏填的資料或修改預覽內容，結合「待確認上文」輸出更新後的完整 writes，並將 missing 設為 []。
-5. 若 intent 為 query（查詢過往維修日期、採購歷史或行政建議），仔細核對「關鍵字搜尋命中紀錄」與「過去365日完整明細」（不分英文大小寫），列出所有符合項目的日期、部門、項目、費用及相關人員，用專業簡潔廣東話回答。"""
+1. Maintenance 維修表（嚴格 6 欄）：日期(YYYY-MM-DD) | 維修部門 | 項目 | 位置 | 費用(純數字如 450 或 0) | 維修人（必填：維修部門、項目、費用、維修人；位置選填填 ""；免費填 0；日期預設今日）。
+2. Purchasing 採購表（嚴格 6 欄）：日期(YYYY-MM-DD) | 部門 | 項目 | 數量(純數字) | 單價(純數字) | 總金額(純數字)（必填：部門、項目、數量、單價、總金額；數量＋單價/總金額自動互相計算）。
+3. 日程管理（cal_ops）：
+   - 當用戶要求 mark 日曆、請假、預約師傅或安排日程，輸出 cal_add。標題格式建議統一如「放假: Amy」或「維修: 冷氣清洗」。若無指定具體幾點，設 all_day: true（start/end 填 YYYY-MM-DDT00:00:00+08:00）；若有指定時間，設 all_day: false，end 預設為 start 後 1 小時。
+   - 若報告維修同時有預約日期時間，可同時輸出 writes（如有費用資料）與 cal_ops。
+   - 當用戶要求更改某日程嘅日子/時間或取消日程，參考「未來30日現有日程」找出對應 id，輸出 cal_update（改期填新 start/end 與 title；取消設 delete: true）。
+4. 若 intent 為 query，核對歷史紀錄與未來日程，用專業簡潔廣東話回答。"""
 
 def process_message(user_id, text, img_b64_list=None, mode="chat"):
-    if mode == "ocr":
-        return run_ocr(text, img_b64_list)
-
+    if mode == "ocr": return run_ocr(text, img_b64_list)
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     cur_date, cur_time = hk_now.strftime("%Y-%m-%d"), hk_now.strftime("%H:%M")
     ts_full = f"{cur_date} {cur_time}"
@@ -310,51 +336,51 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
     if clean_cmd in ["ok", "確認", "好", "入表", "yes"]:
         pending = PENDING_ACTIONS.pop(user_id, None)
-        if not pending: return "目前沒有待確認的公司紀錄。"
-        ok_all = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending if w.get("sheet") and w.get("rows"))
-        rep = "✅ 已正式寫入 CF record！" if ok_all else "⚠️ 寫入失敗，請檢查連線。"
-        push_ops_log("u", text, ts_full)
-        push_ops_log("b", rep, ts_full)
+        if not pending: return "目前沒有待確認的公司紀錄或日程。"
+        ok_w = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending.get("writes", []) if w.get("sheet") and w.get("rows"))
+        ok_c = all(exec_cal_action(c) for c in pending.get("cal_ops", []))
+        rep = "✅ 已正式寫入 CF record / 同步 Google 日曆！" if (ok_w and ok_c) else "⚠️ 部分寫入失敗，請檢查連線。"
+        push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 
     if clean_cmd in ["取消", "cancel", "唔要", "放棄"]:
         PENDING_ACTIONS.pop(user_id, None)
-        rep = "🗑️ 已取消該筆待確認紀錄。"
-        push_ops_log("u", text, ts_full)
-        push_ops_log("b", rep, ts_full)
+        rep = "🗑️ 已取消該筆待確認操作。"
+        push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 
     history = read_all_sheets()
     stats = compute_cf_stats(history, cur_date)
-
     if clean_cmd in ["本月統計", "統計", "本月開支"]:
         rep = stats["summary_txt"]
-        push_ops_log("u", text, ts_full)
-        push_ops_log("b", rep, ts_full)
+        push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
+        return rep
+    if clean_cmd in ["日程", "未來日程", "未來7日日程"]:
+        rep = format_upcoming_cal(history.get("Calendar", []), cur_date)
+        push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 
-    all_records = get_all_history_trimmed(history, cur_date)
-    matched_rows = search_history_records(history, text)
-    prev_pending = PENDING_ACTIONS.get(user_id)
-    recent_chat = get_recent_ops_chat(history.get("ops_logs", []))
-
-    prompt = f"香港時間：{ts_full}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(matched_rows, ensure_ascii=False)}\n過去365日完整明細：{json.dumps(all_records, ensure_ascii=False)}\n最近對話上下文：\n{recent_chat}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
+    prompt = f"香港時間：{ts_full} ({hk_now.strftime('%A')})\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n未來30日現有日程：{json.dumps(history.get('Calendar', []), ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(search_history_records(history, text), ensure_ascii=False)}\n過去365日完整明細：{json.dumps(get_all_history_trimmed(history, cur_date), ensure_ascii=False)}\n最近對話上下文：\n{get_recent_ops_chat(history.get('ops_logs', []))}\n待確認上文：{json.dumps(PENDING_ACTIONS.get(user_id), ensure_ascii=False)}\n用戶輸入：{text}"
     res = call_ai(prompt, CF_PROMPT, img_b64_list, as_json=True)
+    writes, cal_ops = res.get("writes") or [], res.get("cal_ops") or []
 
     if res.get("intent") == "query":
         rep = res.get("reply") or "收到。"
     elif res.get("missing"):
-        PENDING_ACTIONS[user_id] = res.get("writes") or prev_pending
-        rep = f"⚠️ 請先補充以下資料再入表：**{ '、'.join(res.get('missing')) }**"
-    elif res.get("writes"):
-        PENDING_ACTIONS[user_id] = res.get("writes")
-        pretty = [f"• [{w.get('sheet','')}] " + " | ".join(str(x) for x in r) for w in res.get("writes") for r in w.get("rows", [])]
-        rep = f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n" + "\n".join(pretty)
+        PENDING_ACTIONS[user_id] = {"writes": writes, "cal_ops": cal_ops}
+        rep = f"⚠️ 請先補充以下資料再執行：**{ '、'.join(res.get('missing')) }**"
+    elif writes or cal_ops:
+        PENDING_ACTIONS[user_id] = {"writes": writes, "cal_ops": cal_ops}
+        pretty = [f"• [{w.get('sheet','')}] " + " | ".join(str(x) for x in r) for w in writes for r in w.get("rows", [])]
+        for c in cal_ops:
+            tag = "🗑️ 刪除日程" if c.get("delete") else ("🔄 更改日程" if c.get("action") == "cal_update" else "📅 新增日程")
+            t_disp = c.get("start", "")[:10] if c.get("all_day") else c.get("start", "")[:16].replace("T", " ")
+            pretty.append(f"• [{tag}] {t_disp} | {c.get('title','')}")
+        rep = "📋 **預覽確認（回覆 `ok` 執行 / `取消`）：**\n" + "\n".join(pretty)
     else:
-        rep = res.get("reply") or "⚠️ 無法識別內容，請補充維修或採購細節。"
+        rep = res.get("reply") or "⚠️ 無法識別內容，請補充細節。"
 
-    push_ops_log("u", text or "[相片]", ts_full)
-    push_ops_log("b", rep, ts_full)
+    push_ops_log("u", text or "[相片]", ts_full); push_ops_log("b", rep, ts_full)
     return rep
 # === [PART 4/6] END ===
 
@@ -362,7 +388,7 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 # === [PART 5/6] START ===
-# 功能：前端自適應深色網頁（統一焦糖琥珀色氣泡/按鈕/發送掣、採購6欄範本、圖片壓縮及55s超時）
+# 功能：前端自適應深色網頁（統一焦糖琥珀色 UI、新增 📅 日程按鈕、採購6欄範本及圖片壓縮）
 HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#78350f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
@@ -376,7 +402,7 @@ HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewpo
 .inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center;max-width:960px;width:100%;margin:0 auto}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
 button.send{flex-shrink:0;background:#9a5b13;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
 </style></head><body>
-<div id="chat"><div class="msg b">🏢 Ops 已就緒（CF record + 雲端記憶），直接輸入維修／採購紀錄，或按 📷 上傳單據（最多 3 張）。</div></div>
+<div id="chat"><div class="msg b">🏢 Ops 已就緒（CF record + 共用日曆），直接輸入維修／採購／日程安排，或按 📷 上傳單據。</div></div>
 <div class="bar">
   <button class="chip" onclick="quick('ok')">✅ 確認</button>
   <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
@@ -384,9 +410,10 @@ button.send{flex-shrink:0;background:#9a5b13;color:#fff;border:none;padding:10px
   <button class="chip" onclick="fillTpl('p')">🛒 採購</button>
   <button class="chip" onclick="sendMsg('ocr')">🖼️ 單據OCR</button>
   <button class="chip" onclick="quick('本月統計')">📊 本月統計</button>
+  <button class="chip" onclick="quick('日程')">📅 日程</button>
 </div>
 <div class="inp"><label style="font-size:22px;cursor:pointer;padding:2px 4px;flex-shrink:0">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
-<input type="text" id="txt" placeholder="輸入維修、採購或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
+<input type="text" id="txt" placeholder="輸入維修、採購、日程或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
 <button class="send" onclick="sendMsg('chat')">發送</button></div>
 <script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
@@ -413,6 +440,8 @@ async function sendMsg(mode="chat"){
 checkAuth();
 </script></body></html>"""
 # === [PART 5/6] END ===
+
+
 
 
 
