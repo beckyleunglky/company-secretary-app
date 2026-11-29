@@ -115,7 +115,7 @@ def get_recent_ops_chat(logs_rows):
 
 
 # === [PART 2/6] START ===
-# 功能：過去365日明細修剪、關鍵字搜尋與本月精準格式統計（維修6欄及採購6欄按部門統計）
+# 功能：過去365日明細修剪、關鍵字搜尋與本月精準格式統計（修正 Tuple 拆包錯誤）
 def get_all_history_trimmed(history, cur_date):
     try:
         cutoff = (datetime.strptime(cur_date, "%Y-%m-%d") - timedelta(days=365)).strftime("%Y-%m-%d")
@@ -178,7 +178,7 @@ def compute_cf_stats(history, cur_date):
                 purch_month += amt
                 purch_by_dept[dept] = purch_by_dept.get(dept, 0.0) + amt
 
-    m_lines = [f"{k}, {v}, ${fmt_money(v)}" for k, v in maint_by_dept.items()] or ["無紀錄, 0, $0"]
+    m_lines = [f"{k}, {v[0]}, ${fmt_money(v[1])}" for k, v in maint_by_dept.items()] or ["無紀錄, 0, $0"]
     p_lines = [f"{k}, ${fmt_money(v)}" for k, v in purch_by_dept.items()] or ["無紀錄, $0"]
     summary_txt = (
         f"維修:${fmt_money(maint_month)}\n"
@@ -355,19 +355,19 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 # === [PART 5/6] START ===
-# 功能：前端自適應深色網頁（統一焦糖琥珀色快捷按鈕、採購6欄範本、圖片壓縮及55s超時）
+# 功能：前端自適應深色網頁（統一焦糖琥珀色氣泡/按鈕/發送掣、採購6欄範本、圖片壓縮及55s超時）
 HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#78350f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
 *{box-sizing:border-box}html,body{margin:0;padding:0;width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
 #chat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px;max-width:960px;width:100%;margin:0 auto}
 .msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;position:relative}
-.u{align-self:flex-end;background:#0284c7}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
+.u{align-self:flex-end;background:#9a5b13}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
 .ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px}.cp{margin-top:6px;background:#334155;color:#fff;border:none;padding:4px 10px;border-radius:8px;font-size:12px;cursor:pointer}
 .bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b;max-width:960px;width:100%;margin:0 auto}
 .chip{background:#9a5b13;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
 .inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center;max-width:960px;width:100%;margin:0 auto}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
-button.send{flex-shrink:0;background:#0284c7;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
+button.send{flex-shrink:0;background:#9a5b13;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
 </style></head><body>
 <div id="chat"><div class="msg b">🏢 Ops 已就緒（CF record + 雲端記憶），直接輸入維修／採購紀錄，或按 📷 上傳單據（最多 3 張）。</div></div>
 <div class="bar">
@@ -406,6 +406,7 @@ async function sendMsg(mode="chat"){
 checkAuth();
 </script></body></html>"""
 # === [PART 5/6] END ===
+
 
 
 
