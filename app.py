@@ -45,7 +45,7 @@
 
 
 # === [PART 1/6] START ===
-# 功能：開端設定、GAS 試算表與共用 Google Calendar 讀寫引擎及 ops_logs 雲端記憶
+# 功能：開端設定、GAS 試算表與共用 Google Calendar 讀寫引擎（附具體錯誤回報）及 ops_logs 記憶
 import os, re, json, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -112,9 +112,11 @@ def exec_cal_action(payload):
     with WRITE_LOCK:
         try:
             res = requests.post(GAS_WEBAPP_URL, json=payload, timeout=15)
-            return res.status_code == 200 and res.json().get("ok", False)
-        except Exception:
-            return False
+            d = res.json() if res.status_code == 200 else {}
+            if d.get("ok"): return True, ""
+            return False, d.get("error") or f"HTTP {res.status_code}"
+        except Exception as ex:
+            return False, str(ex)
 
 def push_ops_log(role, txt, ts_str, note="chat"):
     clean_txt = str(txt).strip()[:1500]
@@ -341,8 +343,10 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         pending = PENDING_ACTIONS.pop(user_id, None)
         if not pending: return "目前沒有待確認的公司紀錄或日程。"
         ok_w = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending.get("writes", []) if w.get("sheet") and w.get("rows"))
-        ok_c = all(exec_cal_action(c) for c in pending.get("cal_ops", []))
-        rep = "✅ 已正式寫入 CF record / 同步 Google 日曆！" if (ok_w and ok_c) else "⚠️ 部分寫入失敗，請檢查連線。"
+        cal_res = [exec_cal_action(c) for c in pending.get("cal_ops", [])]
+        ok_c = all(x[0] for x in cal_res)
+        err_c = "; ".join(x[1] for x in cal_res if not x[0])
+        rep = "✅ 已正式寫入 CF record / 同步 Google 日曆！" if (ok_w and ok_c) else f"⚠️ 寫入失敗：{err_c or '試算表連線異常'}"
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 
@@ -390,8 +394,9 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 
+
 # === [PART 5/6] START ===
-# 功能：前端自適應深色網頁（統一焦糖琥珀色 UI、新增 📅 日程按鈕、採購6欄範本及圖片壓縮）
+# 功能：前端自適應深色網頁（簡化歡迎語、統一焦糖琥珀色 UI、7個核心按鈕及圖片壓縮）
 HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#78350f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
@@ -405,7 +410,7 @@ HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewpo
 .inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center;max-width:960px;width:100%;margin:0 auto}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
 button.send{flex-shrink:0;background:#9a5b13;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
 </style></head><body>
-<div id="chat"><div class="msg b">🏢 Ops 已就緒（CF record + 共用日曆），直接輸入維修／採購／日程安排，或按 📷 上傳單據。</div></div>
+<div id="chat"><div class="msg b">🏢 Ops 已就緒</div></div>
 <div class="bar">
   <button class="chip" onclick="quick('ok')">✅ 確認</button>
   <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
