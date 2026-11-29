@@ -113,8 +113,9 @@ def get_recent_ops_chat(logs_rows):
 # === [PART 1/5] END ===
 
 
-# === [PART 2/5] START ===
-# 功能：過去365日明細修剪、關鍵字搜尋與本月/全期維修採購統計引擎
+
+# === [PART 2/6] START ===
+# 功能：過去365日明細修剪、關鍵字搜尋與本月精準格式統計（維修6欄及採購6欄按部門統計）
 def get_all_history_trimmed(history, cur_date):
     try:
         cutoff = (datetime.strptime(cur_date, "%Y-%m-%d") - timedelta(days=365)).strftime("%Y-%m-%d")
@@ -147,6 +148,9 @@ def search_history_records(history, query_text):
                 matches.append(f"[{sheet_name}] " + " | ".join(str(x).strip() for x in row_disp))
     return list(itertools.islice(matches, 0, 30))
 
+def fmt_money(val):
+    return f"{int(val)}" if val == int(val) else f"{val:.1f}"
+
 def compute_cf_stats(history, cur_date):
     cur_month = cur_date[:7]
     maint_month, maint_total, maint_by_dept = 0.0, 0.0, {}
@@ -159,27 +163,38 @@ def compute_cf_stats(history, cur_date):
             maint_total += fee
             if d_str.startswith(cur_month):
                 maint_month += fee
-                maint_by_dept[dept] = round(maint_by_dept.get(dept, 0.0) + fee, 1)
+                cnt, amt = maint_by_dept.get(dept, (0, 0.0))
+                maint_by_dept[dept] = (cnt + 1, amt + fee)
 
-    purch_month, purch_total = 0.0, 0.0
+    purch_month, purch_total, purch_by_dept = 0.0, 0.0, {}
     for r in history.get("Purchasing", []):
-        if isinstance(r, list) and len(r) >= 5:
+        if isinstance(r, list) and len(r) >= 6:
             d_str = norm_date(col(r, 0))
             if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str): continue
-            amt = parse_num(col(r, 4))
+            dept = str(col(r, 1)).strip() or "其他"
+            amt = parse_num(col(r, 5))
             purch_total += amt
             if d_str.startswith(cur_month):
                 purch_month += amt
+                purch_by_dept[dept] = purch_by_dept.get(dept, 0.0) + amt
 
+    m_lines = [f"{k}, {v}, ${fmt_money(v)}" for k, v in maint_by_dept.items()] or ["無紀錄, 0, $0"]
+    p_lines = [f"{k}, ${fmt_money(v)}" for k, v in purch_by_dept.items()] or ["無紀錄, $0"]
+    summary_txt = (
+        f"維修:${fmt_money(maint_month)}\n"
+        f"採購:${fmt_money(purch_month)}\n"
+        f"合共:${fmt_money(maint_month + purch_month)}\n\n"
+        f"維修\n" + "\n".join(m_lines) + "\n\n"
+        f"採購\n" + "\n".join(p_lines)
+    )
     return {
-        "maint_month": round(maint_month, 1),
-        "purch_month": round(purch_month, 1),
-        "total_month": round(maint_month + purch_month, 1),
+        "summary_txt": summary_txt,
         "maint_all_time": round(maint_total, 1),
-        "purch_all_time": round(purch_total, 1),
-        "maint_by_dept_month": maint_by_dept
+        "purch_all_time": round(purch_total, 1)
     }
-# === [PART 2/5] END ===
+# === [PART 2/6] END ===
+
+
 
 
 # === [PART 3/5] START ===
@@ -264,18 +279,18 @@ def run_ocr(text, img_b64_list):
 
 
 
-# === [PART 4/5] START ===
-# 功能：CF_PROMPT 結構化行政指令、ops_logs 雲端記憶連動與多輪預覽入表引擎
+# === [PART 4/6] START ===
+# 功能：CF_PROMPT 結構化行政指令（Maintenance 6欄、Purchasing 6欄）、本月統計與預覽入表
 CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "reply": ""}
 規則：
 1. Maintenance 維修表（嚴格 6 欄）：日期(YYYY-MM-DD) | 維修部門 | 項目 | 位置 | 費用(純數字如 450 或 0) | 維修人。
    - 必填欄位：維修部門、項目、費用、維修人（「位置」為選填，若無提供填 "" 空字串，絕不列入 missing；若「免費」或「內部維修」費用填 0；日期預設系統今日日期）。
-2. Purchasing 採購表（嚴格 5 欄）：日期(YYYY-MM-DD) | 項目 | 數量(純數字) | 單價(純數字) | 總金額(純數字)。
-   - 必填欄位：項目、數量、單價、總金額。只要提供「數量＋單價」或「數量＋總金額」，必須自動互相計算補齊另一欄，絕不列入 missing；若連單價同總金額都無寫，將「單價/總金額」列入 missing。
+2. Purchasing 採購表（嚴格 6 欄）：日期(YYYY-MM-DD) | 部門 | 項目 | 數量(純數字) | 單價(純數字) | 總金額(純數字)。
+   - 必填欄位：部門、項目、數量、單價、總金額（日期預設系統今日日期）。只要提供「數量＋單價」或「數量＋總金額」，必須自動互相計算補齊另一欄，絕不列入 missing；若連單價同總金額都無寫，將「單價/總金額」列入 missing。
 3. 若用戶同時報告多項維修/採購（或單據相片含多項），可於 rows 輸出多列，或同時輸出兩張表的 writes。
 4. 若用戶正在補充剛才漏填的資料或修改預覽內容，結合「待確認上文」輸出更新後的完整 writes，並將 missing 設為 []。
-5. 若 intent 為 query（查詢過往維修日期、採購歷史、本月開支或行政建議），仔細核對「關鍵字搜尋命中紀錄」與「過去365日完整明細」（不分英文大小寫），列出所有符合項目的日期、部門、項目、費用及維修人，用專業簡潔廣東話回答。"""
+5. 若 intent 為 query（查詢過往維修日期、採購歷史或行政建議），仔細核對「關鍵字搜尋命中紀錄」與「過去365日完整明細」（不分英文大小寫），列出所有符合項目的日期、部門、項目、費用及相關人員，用專業簡潔廣東話回答。"""
 
 def process_message(user_id, text, img_b64_list=None, mode="chat"):
     if mode == "ocr":
@@ -285,11 +300,6 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
     cur_date, cur_time = hk_now.strftime("%Y-%m-%d"), hk_now.strftime("%H:%M")
     ts_full = f"{cur_date} {cur_time}"
     clean_cmd = text.strip().lower()
-
-    if clean_cmd in ["新話題", "重置", "clear", "reset"]:
-        PENDING_ACTIONS.pop(user_id, None)
-        push_ops_log("sys", "--- 新話題 ---", ts_full, "clear")
-        return "🧹 已清空對話記憶，請開始新話題！"
 
     if clean_cmd in ["ok", "確認", "好", "入表", "yes"]:
         pending = PENDING_ACTIONS.pop(user_id, None)
@@ -309,6 +319,13 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
     history = read_all_sheets()
     stats = compute_cf_stats(history, cur_date)
+
+    if clean_cmd in ["本月統計", "統計", "本月開支"]:
+        rep = stats["summary_txt"]
+        push_ops_log("u", text, ts_full)
+        push_ops_log("b", rep, ts_full)
+        return rep
+
     all_records = get_all_history_trimmed(history, cur_date)
     matched_rows = search_history_records(history, text)
     prev_pending = PENDING_ACTIONS.get(user_id)
@@ -332,12 +349,13 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
     push_ops_log("u", text or "[相片]", ts_full)
     push_ops_log("b", rep, ts_full)
     return rep
-# === [PART 4/5] END ===
+# === [PART 4/6] END ===
+
 
 
 
 # === [PART 5/6] START ===
-# 功能：升級版前端自適應深色網頁（含圖片壓縮、55s超時保護、時間戳、採購範本及OCR一鍵複製）
+# 功能：前端自適應深色網頁（統一焦糖琥珀色快捷按鈕、採購6欄範本、圖片壓縮及55s超時）
 HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#78350f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
@@ -346,17 +364,19 @@ HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewpo
 .msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;position:relative}
 .u{align-self:flex-end;background:#0284c7}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
 .ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px}.cp{margin-top:6px;background:#334155;color:#fff;border:none;padding:4px 10px;border-radius:8px;font-size:12px;cursor:pointer}
-.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b;max-width:960px;width:100%;margin:0 auto}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
-.chip.tpl{background:#0369a1;font-weight:600}.chip.ocr{background:#9a5b13;font-weight:600}
+.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b;max-width:960px;width:100%;margin:0 auto}
+.chip{background:#9a5b13;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
 .inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center;max-width:960px;width:100%;margin:0 auto}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
 button.send{flex-shrink:0;background:#0284c7;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
 </style></head><body>
 <div id="chat"><div class="msg b">🏢 Ops 已就緒（CF record + 雲端記憶），直接輸入維修／採購紀錄，或按 📷 上傳單據（最多 3 張）。</div></div>
 <div class="bar">
-  <button class="chip" onclick="quick('ok')">✅ 確認</button><button class="chip" onclick="quick('取消')">🗑️ 取消</button>
-  <button class="chip tpl" onclick="fillTpl('m')">🔧 維修</button><button class="chip tpl" onclick="fillTpl('p')">🛒 採購</button>
-  <button class="chip ocr" onclick="sendMsg('ocr')">🖼️ 單據OCR</button><button class="chip" onclick="quick('新話題')">🧹 新話題</button>
-  <button class="chip" onclick="quick('本月維修同採購各用咗幾多錢？')">📊 本月統計</button><button class="chip" onclick="quick('按部門列出本月維修明細')">🛠️ 部門分析</button>
+  <button class="chip" onclick="quick('ok')">✅ 確認</button>
+  <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
+  <button class="chip" onclick="fillTpl('m')">🔧 維修</button>
+  <button class="chip" onclick="fillTpl('p')">🛒 採購</button>
+  <button class="chip" onclick="sendMsg('ocr')">🖼️ 單據OCR</button>
+  <button class="chip" onclick="quick('本月統計')">📊 本月統計</button>
 </div>
 <div class="inp"><label style="font-size:22px;cursor:pointer;padding:2px 4px;flex-shrink:0">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
 <input type="text" id="txt" placeholder="輸入維修、採購或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
@@ -368,7 +388,7 @@ async function checkAuth(){try{let r=await fetch("/api/cf_dash?pin="+encodeURICo
 function nowHM(){let d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");}
 function addMsg(t,cls,withCopy=false){let d=document.createElement("div");d.className="msg "+cls;d.innerText=t;if(withCopy){let b=document.createElement("button");b.className="cp";b.innerText="📋 一鍵複製";b.onclick=()=>{navigator.clipboard.writeText(t);b.innerText="✅ 已複製";};d.appendChild(document.createElement("br"));d.appendChild(b);}let s=document.createElement("span");s.className="ts";s.innerText=nowHM();d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return d;}
 function quick(t){document.getElementById("txt").value=t;sendMsg("chat");}
-function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購項目： | 數量： | 單價： | 總金額：";inp.focus();}
+function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額：";inp.focus();}
 function compressImg(file){return new Promise(res=>{let fr=new FileReader();fr.onload=()=>{let img=new Image();img.onload=()=>{let w=img.width,h=img.height,max=1280;if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}let cv=document.createElement("canvas");cv.width=w;cv.height=h;cv.getContext("2d").drawImage(img,0,0,w,h);res({mime:"image/jpeg",data:cv.toDataURL("image/jpeg",0.75).split(",").pop()});};img.src=fr.result;};fr.readAsDataURL(file);});}
 async function sendMsg(mode="chat"){
   let inp=document.getElementById("txt"),fileList=Array.from(document.getElementById("imgs").files).slice(0,3),val=inp.value.trim();
