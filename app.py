@@ -1,8 +1,48 @@
-# === [PART 1/3] START ===
-import os, re, json, base64, threading, itertools, urllib.parse
+# ==============================================================================
+# 【OPS 公司行政助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（貼於 main.py 頂部）】
+# ==============================================================================
+#
+# 一、程式碼分段與防截斷規範
+# ------------------------------------------------------------------------------
+# 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 60-80 行必須按功能拆分為多段
+#    （如 PART 5A/5、PART 5B/5），每段加上清晰起止標記（# === [PART X/5] START/END ===）
+#    與一行中文功能備註。
+# 2. 全檔模組架構（純順序 PART 1/6 至 PART 6/6，無 A/B 分段）：
+#    - PART 1/6 ：開端總綱、基礎設定、GAS_WEBAPP_URL 試算表讀寫與 ops_logs 雲端記憶。
+#    - PART 2/6 ：CF record 歷史明細修剪、關鍵字搜尋與本月/部門開支統計引擎。
+#    - PART 3/6 ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與單據 OCR 辨識。
+#    - PART 4/6 ：CF_PROMPT 結構化指令與多輪預覽確認（PENDING_ACTIONS）核心邏輯。
+#    - PART 5/6 ：前端自適應深色網頁（含圖片壓縮、55s超時、時間戳、採購範本及OCR複製）。
+#    - PART 6/6 ：OPS 圖示動態生成、PWA Manifest、Flask API 路由與伺服器啟動入口。
+
+#
+# 二、AI 模型與效能紀律
+# ------------------------------------------------------------------------------
+# 1. 零硬編碼模型版本：動態過濾預覽/實驗版（preview/exp），優先選用穩定正式版模型（Groq 優先，
+#    Gemini 採用 google-genai SDK 自動降級重試），絕不寫死具體模型版本號。
+#
+# 三、核心功能與 Google Sheets 分頁標準（Asia/Hong_Kong 時區）
+# ------------------------------------------------------------------------------
+# 1. Maintenance（嚴格 6 欄）：[日期(YYYY-MM-DD), 維修部門, 項目, 位置(選填), 費用(純數字), 維修人]
+# 2. Purchasing（嚴格 5 欄） ：[日期(YYYY-MM-DD), 項目, 數量(純數字), 單價(純數字), 總金額(純數字)]
+# 3. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
+# 4. 單據 OCR 模式           ：前端切換純文字辨識通道，辨識後支援一鍵複製，不寫入資料表或 logs。
+#
+# 四、Render 部署與環境變數
+# ------------------------------------------------------------------------------
+# 1. 啟動指令：python main.py（監聽 PORT 預設 10000，綁定 0.0.0.0），免費版休眠喚醒約 20-50 秒。
+# 2. 依賴套件（requirements.txt）：flask, google-genai, requests, pytz
+# 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
+# ==============================================================================
+
+# === [PART 1/5] START ===
+# 功能：基礎設定、日期數值標準化、GAS 試算表並發讀取與 ops_logs 雲端記憶操作
+import os, re, json, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import pytz, requests
+from google import genai
+from google.genai import types
 from flask import Flask, request, jsonify, render_template_string
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
@@ -13,12 +53,6 @@ APP_PIN = os.environ.get("APP_PIN", "5678")
 app = Flask(__name__)
 WRITE_LOCK = threading.Lock()
 PENDING_ACTIONS = {}
-CHAT_MEMORY = {}
-
-def push_chat(uid, role, txt):
-    hist = CHAT_MEMORY.setdefault(uid, [])
-    hist.append(f"{role}: {txt}")
-    CHAT_MEMORY[uid] = list(itertools.islice(reversed(hist), 0, 12))[::-1]
 
 def col(row, idx):
     return next(itertools.islice(row, idx, idx + 1), "")
@@ -40,69 +74,86 @@ def parse_num(val):
 
 def fetch_sheet(name):
     try:
-        r = requests.get(GAS_WEBAPP_URL, params={"sheet": name}, timeout=10)
+        r = requests.get(GAS_WEBAPP_URL, params={"sheet": name}, timeout=12)
         if r.status_code == 200:
             d = r.json()
-            if isinstance(d, list):
-                return name, d
-            if isinstance(d, dict):
-                return name, d.get("values") or d.get("data") or []
+            if isinstance(d, list): return name, d
+            if isinstance(d, dict): return name, d.get("values") or d.get("data") or []
     except Exception:
         pass
     return name, []
 
 def read_all_sheets():
-    sheets = ["Maintenance", "Purchasing"]
-    with ThreadPoolExecutor(max_workers=2) as ex:
+    sheets = ["Maintenance", "Purchasing", "ops_logs"]
+    with ThreadPoolExecutor(max_workers=3) as ex:
         return dict(ex.map(fetch_sheet, sheets))
 
+def write_rows(sheet, rows):
+    with WRITE_LOCK:
+        try:
+            if not rows: return True
+            res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet, "rows": rows}, timeout=15)
+            return res.status_code == 200
+        except Exception:
+            return False
+
+def push_ops_log(role, txt, ts_str, note="chat"):
+    clean_txt = str(txt).strip()[:1500]
+    threading.Thread(target=write_rows, args=("ops_logs", [[role, clean_txt, ts_str, note]]), daemon=True).start()
+
+def get_recent_ops_chat(logs_rows):
+    valid = []
+    for r in reversed(logs_rows or []):
+        if not isinstance(r, list) or len(r) < 2: continue
+        if str(col(r, 3)).strip() == "clear": break
+        role = "用戶" if str(col(r, 0)).strip() == "u" else "秘書"
+        valid.append(f"{role}: {str(col(r, 1)).strip()}")
+        if len(valid) >= 12: break
+    return "\n".join(reversed(valid))
+# === [PART 1/5] END ===
+
+
+# === [PART 2/5] START ===
+# 功能：過去365日明細修剪、關鍵字搜尋與本月/全期維修採購統計引擎
 def get_all_history_trimmed(history, cur_date):
     try:
         cutoff = (datetime.strptime(cur_date, "%Y-%m-%d") - timedelta(days=365)).strftime("%Y-%m-%d")
     except Exception:
         cutoff = "2000-01-01"
     trimmed = {}
-    for k, rows in history.items():
+    for k in ["Maintenance", "Purchasing"]:
         valid = []
-        for r in rows:
-            if not isinstance(r, list) or len(r) == 0:
-                continue
+        for r in history.get(k, []):
+            if not isinstance(r, list) or len(r) == 0: continue
             d_s = norm_date(col(r, 0))
             if re.match(r"^\d{4}-\d{2}-\d{2}$", d_s) and d_s >= cutoff:
-                rest = list(itertools.islice(r, 1, None))
-                valid.append([d_s] + rest)
+                valid.append([d_s] + list(itertools.islice(r, 1, None)))
         trimmed[k] = list(itertools.islice(valid, 0, 300))
     return trimmed
 
 def search_history_records(history, query_text):
     clean_q = re.sub(r"(幾時|邊日|幾號|日期|換過|維修過|買過|採購過|紀錄|記錄|的|嘅|呀|呢|[？?，,。.\s])", " ", query_text).strip().lower()
     tokens = [t for t in clean_q.split() if len(t) >= 2]
-    if not tokens:
-        return []
+    if not tokens: return []
     matches = []
-    for sheet_name, rows in history.items():
-        for r in rows:
-            if not isinstance(r, list) or len(r) < 3:
-                continue
+    for sheet_name in ["Maintenance", "Purchasing"]:
+        for r in history.get(sheet_name, []):
+            if not isinstance(r, list) or len(r) < 3: continue
             d_str = norm_date(col(r, 0))
-            if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
-                continue
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str): continue
             row_str = " | ".join(str(x).strip() for x in r).lower()
             if any(tok in row_str for tok in tokens):
-                rest = list(itertools.islice(r, 1, None))
-                row_disp = [d_str] + rest
+                row_disp = [d_str] + list(itertools.islice(r, 1, None))
                 matches.append(f"[{sheet_name}] " + " | ".join(str(x).strip() for x in row_disp))
     return list(itertools.islice(matches, 0, 30))
 
 def compute_cf_stats(history, cur_date):
-    cur_month = "".join(itertools.islice(cur_date, 0, 7))
-    maint_month, maint_total = 0.0, 0.0
-    maint_by_dept = {}
+    cur_month = cur_date[:7]
+    maint_month, maint_total, maint_by_dept = 0.0, 0.0, {}
     for r in history.get("Maintenance", []):
         if isinstance(r, list) and len(r) >= 5:
             d_str = norm_date(col(r, 0))
-            if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
-                continue
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str): continue
             dept = str(col(r, 1)).strip() or "其他"
             fee = parse_num(col(r, 4))
             maint_total += fee
@@ -114,8 +165,7 @@ def compute_cf_stats(history, cur_date):
     for r in history.get("Purchasing", []):
         if isinstance(r, list) and len(r) >= 5:
             d_str = norm_date(col(r, 0))
-            if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
-                continue
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str): continue
             amt = parse_num(col(r, 4))
             purch_total += amt
             if d_str.startswith(cur_month):
@@ -129,32 +179,12 @@ def compute_cf_stats(history, cur_date):
         "purch_all_time": round(purch_total, 1),
         "maint_by_dept_month": maint_by_dept
     }
-
-def write_rows(sheet, rows):
-    with WRITE_LOCK:
-        try:
-            if not rows:
-                return True
-            res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet, "rows": rows}, timeout=15)
-            return res.status_code == 200
-        except Exception:
-            return False
-# === [PART 1/3] END ===
+# === [PART 2/5] END ===
 
 
-
-# === [PART 2/3] START ===
-CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
-{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "reply": ""}
-規則：
-1. Maintenance 維修表（嚴格 6 欄）：日期(YYYY-MM-DD) | 維修部門 | 項目 | 位置 | 費用(純數字如 450 或 0) | 維修人。
-   - 必填欄位：維修部門、項目、費用、維修人（「位置」為選填，若用戶無提供位置，直接填 "" 空字串即可，絕不列入 missing；若說明「免費」或「內部維修無費」則費用填 0）。
-   - 日期若無特別指明，預設使用系統提供的今日日期。
-2. Purchasing 採購表（嚴格 5 欄）：日期(YYYY-MM-DD) | 項目 | 數量(純數字) | 單價(純數字) | 總金額(純數字)。
-   - 必填欄位：項目、數量、單價、總金額。只要提供「數量＋單價」或「數量＋總金額」，必須自動互相計算補齊另一欄（例如 5 箱每箱 180 -> 數量 5, 單價 180, 總金額 900），絕不列入 missing；若連單價同總金額都無寫，將「單價/總金額」列入 missing。
-3. 若用戶同時報告多項維修或採購（或上傳單據相片包含多項），可於 rows 輸出多列，或同時輸出 Maintenance 與 Purchasing 兩張表的 writes。
-4. 若用戶正在補充剛才漏填的資料或修改預覽內容，結合「待確認上文」輸出更新後的完整 writes，並將 missing 設為 []。
-5. 若 intent 為 query（查詢過往維修日期、採購歷史、本月開支或行政建議），必須仔細核對「關鍵字搜尋命中紀錄」與「過去365日完整明細」（不分英文大小寫），列出所有符合項目的日期、部門、項目、費用及維修人，用專業簡潔廣東話回答。"""
+# === [PART 3/5] START ===
+# 功能：零硬編碼動態模型抓取（過濾 preview/exp）、Groq + google-genai 雙引擎與單據 OCR
+import base64
 
 def get_live_groq_models(g_host, headers, need_vision):
     try:
@@ -162,7 +192,7 @@ def get_live_groq_models(g_host, headers, need_vision):
         mr = requests.get(m_url, headers=headers, timeout=10)
         if mr.status_code == 200:
             ids = [x.get("id", "") for x in mr.json().get("data", []) if x.get("id")]
-            bad = ("whisper", "guard", "tts", "embed", "rerank", "orpheus")
+            bad = ("whisper", "guard", "tts", "embed", "rerank", "orpheus", "preview", "exp")
             chat_ids = [m for m in ids if not any(b in m.lower() for b in bad)]
             if need_vision:
                 vis = [m for m in chat_ids if any(k in m.lower() for k in ("vision", "scout", "maverick", "llava"))]
@@ -173,104 +203,108 @@ def get_live_groq_models(g_host, headers, need_vision):
         pass
     return []
 
-def get_live_gemini_models(m_host, m_key):
+def get_live_gemini_models(client):
     try:
-        m_url = urllib.parse.urlunparse(("https", m_host, "/v1beta/models", "", f"key={m_key}", ""))
-        mr = requests.get(m_url, timeout=10)
-        if mr.status_code == 200:
-            res = []
-            for item in mr.json().get("models", []):
-                if "generateContent" in item.get("supportedGenerationMethods", []):
-                    name = item.get("name", "").replace("models/", "")
-                    if "flash" in name.lower() and "image" not in name.lower() and "tts" not in name.lower():
-                        res.append(name)
-            return list(dict.fromkeys(reversed(res)))
+        res = []
+        for m in client.models.list():
+            name = (m.name or "").replace("models/", "")
+            low = name.lower()
+            if "flash" in low and not any(b in low for b in ("preview", "exp", "image", "tts", "audio", "lite-001")):
+                res.append(name)
+        lite = [x for x in res if "lite" in x.lower()]
+        std = [x for x in res if "lite" not in x.lower()]
+        return list(dict.fromkeys(reversed(lite) + reversed(std)))
     except Exception:
-        pass
-    return ["gemini-flash-latest"]
+        return []
 
-def call_ai(prompt_text, img_b64_list=None):
-    import time
+def call_ai(prompt_text, sys_prompt, img_b64_list=None, as_json=True):
     errs = []
-    g_key = os.environ.get("GROQ_API_KEY")
-    m_key = os.environ.get("GEMINI_API_KEY")
-
-    if g_key:
+    if GROQ_API_KEY:
         g_host = "".join(["api", ".groq", ".com"])
         groq_url = urllib.parse.urlunparse(("https", g_host, "/openai/v1/chat/completions", "", "", ""))
-        headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
+        headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
             content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
-        for m_id in itertools.islice(get_live_groq_models(g_host, headers, bool(img_b64_list)), 0, 4):
+        for m_id in itertools.islice(get_live_groq_models(g_host, headers, bool(img_b64_list)), 0, 3):
             try:
-                payload = {
-                    "model": m_id,
-                    "messages": [{"role": "system", "content": CF_PROMPT}, {"role": "user", "content": content if img_b64_list else prompt_text}],
-                    "response_format": {"type": "json_object"},
-                    "temperature": 0.1
-                }
+                payload = {"model": m_id, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": content if img_b64_list else prompt_text}], "temperature": 0.1}
+                if as_json: payload["response_format"] = {"type": "json_object"}
                 r = requests.post(groq_url, headers=headers, json=payload, timeout=20)
                 if r.status_code == 200:
-                    raw = r.json().get("choices", [{}]).pop(0).get("message", {}).get("content", "")
+                    raw = r.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+                    if not as_json: return raw.strip()
                     s, e = raw.find("{"), raw.rfind("}")
-                    if s != -1 and e > s:
-                        return json.loads(raw[s:e+1])
-                else:
-                    errs.append(f"Groq({m_id}):{r.status_code}")
-            except Exception as ex:
-                errs.append(f"Groq:{str(ex)}")
+                    if s != -1 and e > s: return json.loads(raw[s:e+1])
+                else: errs.append(f"Groq({m_id}):{r.status_code}")
+            except Exception as ex: errs.append(f"Groq:{str(ex)}")
 
-    if m_key:
-        m_host = "".join(["generativelanguage", ".googleapis", ".com"])
-        parts = [{"text": CF_PROMPT + "\n\n" + prompt_text}]
+    if GEMINI_API_KEY:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        parts = [prompt_text]
         for item in (img_b64_list or []):
-            parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
-        for model in itertools.islice(get_live_gemini_models(m_host, m_key), 0, 3):
+            parts.append(types.Part.from_bytes(data=base64.b64decode(item.get("data", "")), mime_type=item.get("mime", "image/jpeg")))
+        for m_id in itertools.islice(get_live_gemini_models(client), 0, 3):
             try:
-                url = urllib.parse.urlunparse(("https", m_host, f"/v1beta/models/{model}:generateContent", "", f"key={m_key}", ""))
-                body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
-                r = requests.post(url, json=body, timeout=25)
-                if r.status_code == 200:
-                    cands = r.json().get("candidates", [])
-                    if cands:
-                        txt = cands.pop(0).get("content", {}).get("parts", [{}]).pop(0).get("text", "")
-                        s, e = txt.find("{"), txt.rfind("}")
-                        if s != -1 and e > s:
-                            return json.loads(txt[s:e+1])
-                else:
-                    errs.append(f"Gemini({model}):{r.status_code}")
-                    time.sleep(1)
-            except Exception as ex:
-                errs.append(f"Gemini:{str(ex)}")
+                cfg = types.GenerateContentConfig(system_instruction=sys_prompt, temperature=0.1, response_mime_type="application/json" if as_json else "text/plain")
+                resp = client.models.generate_content(model=m_id, contents=parts, config=cfg)
+                txt = (resp.text or "").strip()
+                if not as_json: return txt
+                s, e = txt.find("{"), txt.rfind("}")
+                if s != -1 and e > s: return json.loads(txt[s:e+1])
+            except Exception as ex: errs.append(f"Gemini({m_id}):{str(ex)}")
 
     raise Exception("AI 服務繁忙 (" + ", ".join(errs) + ")")
 
-def process_message(user_id, text, img_b64_list=None):
+def run_ocr(text, img_b64_list):
+    if not img_b64_list: return "⚠️ 請先按 📷 上傳單據或文件相片再使用 OCR 辨識。"
+    ocr_sys = "你係極速行政 OCR 助手。請準確提取相片中所有文字、項目、數量、單價、總金額及日期，保持整齊排版，不加任何廢話解釋。"
+    return call_ai(text or "請完整辨識圖片文字與單據明細", ocr_sys, img_b64_list, as_json=False)
+# === [PART 3/5] END ===
+
+
+
+# === [PART 4/5] START ===
+# 功能：CF_PROMPT 結構化行政指令、ops_logs 雲端記憶連動與多輪預覽入表引擎
+CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
+{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "reply": ""}
+規則：
+1. Maintenance 維修表（嚴格 6 欄）：日期(YYYY-MM-DD) | 維修部門 | 項目 | 位置 | 費用(純數字如 450 或 0) | 維修人。
+   - 必填欄位：維修部門、項目、費用、維修人（「位置」為選填，若無提供填 "" 空字串，絕不列入 missing；若「免費」或「內部維修」費用填 0；日期預設系統今日日期）。
+2. Purchasing 採購表（嚴格 5 欄）：日期(YYYY-MM-DD) | 項目 | 數量(純數字) | 單價(純數字) | 總金額(純數字)。
+   - 必填欄位：項目、數量、單價、總金額。只要提供「數量＋單價」或「數量＋總金額」，必須自動互相計算補齊另一欄，絕不列入 missing；若連單價同總金額都無寫，將「單價/總金額」列入 missing。
+3. 若用戶同時報告多項維修/採購（或單據相片含多項），可於 rows 輸出多列，或同時輸出兩張表的 writes。
+4. 若用戶正在補充剛才漏填的資料或修改預覽內容，結合「待確認上文」輸出更新後的完整 writes，並將 missing 設為 []。
+5. 若 intent 為 query（查詢過往維修日期、採購歷史、本月開支或行政建議），仔細核對「關鍵字搜尋命中紀錄」與「過去365日完整明細」（不分英文大小寫），列出所有符合項目的日期、部門、項目、費用及維修人，用專業簡潔廣東話回答。"""
+
+def process_message(user_id, text, img_b64_list=None, mode="chat"):
+    if mode == "ocr":
+        return run_ocr(text, img_b64_list)
+
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     cur_date, cur_time = hk_now.strftime("%Y-%m-%d"), hk_now.strftime("%H:%M")
+    ts_full = f"{cur_date} {cur_time}"
     clean_cmd = text.strip().lower()
 
     if clean_cmd in ["新話題", "重置", "clear", "reset"]:
         PENDING_ACTIONS.pop(user_id, None)
-        CHAT_MEMORY.pop(user_id, None)
+        push_ops_log("sys", "--- 新話題 ---", ts_full, "clear")
         return "🧹 已清空對話記憶，請開始新話題！"
 
     if clean_cmd in ["ok", "確認", "好", "入表", "yes"]:
         pending = PENDING_ACTIONS.pop(user_id, None)
-        if not pending:
-            return "目前沒有待確認的公司紀錄。"
+        if not pending: return "目前沒有待確認的公司紀錄。"
         ok_all = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending if w.get("sheet") and w.get("rows"))
         rep = "✅ 已正式寫入 CF record！" if ok_all else "⚠️ 寫入失敗，請檢查連線。"
-        push_chat(user_id, "用戶", text)
-        push_chat(user_id, "秘書", rep)
+        push_ops_log("u", text, ts_full)
+        push_ops_log("b", rep, ts_full)
         return rep
 
     if clean_cmd in ["取消", "cancel", "唔要", "放棄"]:
         PENDING_ACTIONS.pop(user_id, None)
         rep = "🗑️ 已取消該筆待確認紀錄。"
-        push_chat(user_id, "用戶", text)
-        push_chat(user_id, "秘書", rep)
+        push_ops_log("u", text, ts_full)
+        push_ops_log("b", rep, ts_full)
         return rep
 
     history = read_all_sheets()
@@ -278,10 +312,10 @@ def process_message(user_id, text, img_b64_list=None):
     all_records = get_all_history_trimmed(history, cur_date)
     matched_rows = search_history_records(history, text)
     prev_pending = PENDING_ACTIONS.get(user_id)
-    recent_chat = "\n".join(CHAT_MEMORY.get(user_id, []))
+    recent_chat = get_recent_ops_chat(history.get("ops_logs", []))
 
-    prompt = f"香港時間：{cur_date} {cur_time}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(matched_rows, ensure_ascii=False)}\n過去365日完整明細：{json.dumps(all_records, ensure_ascii=False)}\n最近對話上下文：\n{recent_chat}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
-    res = call_ai(prompt, img_b64_list)
+    prompt = f"香港時間：{ts_full}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(matched_rows, ensure_ascii=False)}\n過去365日完整明細：{json.dumps(all_records, ensure_ascii=False)}\n最近對話上下文：\n{recent_chat}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
+    res = call_ai(prompt, CF_PROMPT, img_b64_list, as_json=True)
 
     if res.get("intent") == "query":
         rep = res.get("reply") or "收到。"
@@ -295,92 +329,69 @@ def process_message(user_id, text, img_b64_list=None):
     else:
         rep = res.get("reply") or "⚠️ 無法識別內容，請補充維修或採購細節。"
 
-    push_chat(user_id, "用戶", text or "[相片]")
-    push_chat(user_id, "秘書", rep)
+    push_ops_log("u", text or "[相片]", ts_full)
+    push_ops_log("b", rep, ts_full)
     return rep
-# === [PART 2/3] END ===
+# === [PART 4/5] END ===
 
 
 
-# === [PART 3A/3] START ===
+# === [PART 5/6] START ===
+# 功能：升級版前端自適應深色網頁（含圖片壓縮、55s超時保護、時間戳、採購範本及OCR一鍵複製）
 HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#78350f">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Ops">
-<link rel="icon" type="image/png" href="/icon.png">
-<link rel="apple-touch-icon" href="/icon.png">
-<link rel="manifest" href="/manifest.json">
-<title>Ops</title><style>
-*{box-sizing:border-box}
-html,body{margin:0;padding:0;width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
-#chat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
-.msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px}
+<meta name="theme-color" content="#78350f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
+<link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
+#chat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px;max-width:960px;width:100%;margin:0 auto}
+.msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;position:relative}
 .u{align-self:flex-end;background:#0284c7}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
-.chip.tpl{background:#0369a1;color:#fff;font-weight:600}
-.inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
+.ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px}.cp{margin-top:6px;background:#334155;color:#fff;border:none;padding:4px 10px;border-radius:8px;font-size:12px;cursor:pointer}
+.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b;max-width:960px;width:100%;margin:0 auto}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
+.chip.tpl{background:#0369a1;font-weight:600}.chip.ocr{background:#9a5b13;font-weight:600}
+.inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center;max-width:960px;width:100%;margin:0 auto}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
 button.send{flex-shrink:0;background:#0284c7;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
 </style></head><body>
-<div id="chat"><div class="msg b">🏢 Ops 已就緒（CF record），直接輸入維修／採購紀錄，或按 📷 上傳單據／現場相片（最多 3 張）。</div></div>
+<div id="chat"><div class="msg b">🏢 Ops 已就緒（CF record + 雲端記憶），直接輸入維修／採購紀錄，或按 📷 上傳單據（最多 3 張）。</div></div>
 <div class="bar">
-  <button class="chip" onclick="quick('ok')">✅ 確認</button>
-  <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
-  <button class="chip tpl" onclick="fillMaintTpl()">🔧 維修</button>
-  <button class="chip" onclick="quick('新話題')">🧹 新話題</button>
-  <button class="chip" onclick="quick('本月維修同採購各用咗幾多錢？')">📊 本月統計</button>
-  <button class="chip" onclick="quick('按部門列出本月維修明細')">🛠️ 部門維修分析</button>
+  <button class="chip" onclick="quick('ok')">✅ 確認</button><button class="chip" onclick="quick('取消')">🗑️ 取消</button>
+  <button class="chip tpl" onclick="fillTpl('m')">🔧 維修</button><button class="chip tpl" onclick="fillTpl('p')">🛒 採購</button>
+  <button class="chip ocr" onclick="sendMsg('ocr')">🖼️ 單據OCR</button><button class="chip" onclick="quick('新話題')">🧹 新話題</button>
+  <button class="chip" onclick="quick('本月維修同採購各用咗幾多錢？')">📊 本月統計</button><button class="chip" onclick="quick('按部門列出本月維修明細')">🛠️ 部門分析</button>
 </div>
 <div class="inp"><label style="font-size:22px;cursor:pointer;padding:2px 4px;flex-shrink:0">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
-<input type="text" id="txt" placeholder="輸入維修、採購或查詢..." onkeydown="if(event.key==='Enter')sendMsg()">
-<button class="send" onclick="sendMsg()">發送</button></div>
+<input type="text" id="txt" placeholder="輸入維修、採購或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
+<button class="send" onclick="sendMsg('chat')">發送</button></div>
 <script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
-
-async function checkAuth(){
-  try {
-    let r = await fetch("/api/cf_dash?pin=" + encodeURIComponent(pin || ""));
-    if(r.status === 401){ localStorage.removeItem("cf_pin"); alert("PIN 錯誤"); location.reload(); }
-  } catch(e) {}
+async function checkAuth(){try{let r=await fetch("/api/cf_dash?pin="+encodeURIComponent(pin||""));if(r.status===401){localStorage.removeItem("cf_pin");alert("PIN 錯誤");location.reload();}}catch(e){}}
+function nowHM(){let d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");}
+function addMsg(t,cls,withCopy=false){let d=document.createElement("div");d.className="msg "+cls;d.innerText=t;if(withCopy){let b=document.createElement("button");b.className="cp";b.innerText="📋 一鍵複製";b.onclick=()=>{navigator.clipboard.writeText(t);b.innerText="✅ 已複製";};d.appendChild(document.createElement("br"));d.appendChild(b);}let s=document.createElement("span");s.className="ts";s.innerText=nowHM();d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return d;}
+function quick(t){document.getElementById("txt").value=t;sendMsg("chat");}
+function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購項目： | 數量： | 單價： | 總金額：";inp.focus();}
+function compressImg(file){return new Promise(res=>{let fr=new FileReader();fr.onload=()=>{let img=new Image();img.onload=()=>{let w=img.width,h=img.height,max=1280;if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}let cv=document.createElement("canvas");cv.width=w;cv.height=h;cv.getContext("2d").drawImage(img,0,0,w,h);res({mime:"image/jpeg",data:cv.toDataURL("image/jpeg",0.75).split(",").pop()});};img.src=fr.result;};fr.readAsDataURL(file);});}
+async function sendMsg(mode="chat"){
+  let inp=document.getElementById("txt"),fileList=Array.from(document.getElementById("imgs").files).slice(0,3),val=inp.value.trim();
+  if(!val&&fileList.length===0)return;
+  addMsg(val||(mode==="ocr"?"[OCR 辨識 "+fileList.length+" 張相片]":"[傳送 "+fileList.length+" 張單據/相片]"),"u");inp.value="";
+  let imgs=[];for(const f of fileList)imgs.push(await compressImg(f));document.getElementById("imgs").value="";
+  let waitMsg=addMsg("⏳ 雲端處理中（如休眠喚醒需約 20-50 秒）...","b");
+  const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),55000);
+  try{
+    let r=await fetch("/api/cf_chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,imgs:imgs,mode:mode}),signal:ctrl.signal});
+    clearTimeout(timer);let d=await r.json();waitMsg.remove();
+    addMsg(d.reply||d.error||"無回應","b",mode==="ocr");
+  }catch(e){clearTimeout(timer);waitMsg.innerText=e.name==="AbortError"?"⚠️ 請求超時（55秒），請重試一次。":"⚠️ 連線錯誤："+e.message;}
 }
-
-function addMsg(t, cls){let d=document.createElement("div");d.className="msg "+cls;d.innerText=t;let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return d;}
-function quick(t){document.getElementById("txt").value=t;sendMsg();}
-
-function fillMaintTpl(){
-  let inp = document.getElementById("txt");
-  inp.value = "維修部門： | 項目： | 位置： | 費用： | 維修人：";
-  inp.focus();
-}
-
-async function sendMsg(){
-  let inp=document.getElementById("txt"), fileList=Array.from(document.getElementById("imgs").files).slice(0,3), val=inp.value.trim();
-  if(!val && fileList.length === 0) return;
-  addMsg(val || "[傳送 " + fileList.length + " 張單據/相片]", "u"); inp.value="";
-  let imgs=[];
-  for(const f of fileList){
-    let b64 = await new Promise(res=>{let fr=new FileReader();fr.onload=()=>res(fr.result.split(",").pop());fr.readAsDataURL(f);});
-    imgs.push({mime: f.type || "image/jpeg", data: b64});
-  }
-  document.getElementById("imgs").value="";
-  let waitMsg = addMsg("⏳ 處理中...", "b");
-  try {
-    let r = await fetch("/api/cf_chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,imgs:imgs})});
-    let d = await r.json();
-    waitMsg.remove();
-    addMsg(d.reply || d.error || "無回應", "b");
-  } catch(e) {
-    waitMsg.innerText = "⚠️ 連線錯誤：" + e.message;
-  }
-}
-
 checkAuth();
 </script></body></html>"""
-# === [PART 3A/3] END ===
+# === [PART 5/6] END ===
 
 
-# === [PART 3B/3] START ===
+
+
+# === [PART 6/6] START ===
+# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由與伺服器啟動入口
 def build_ops_png():
     import zlib, struct
     w, h = 192, 192
@@ -401,10 +412,7 @@ def build_ops_png():
                         elif (x - cx) ** 2 + (y - 140) ** 2 <= 81:
                             is_binder = False
                         break
-            if is_binder:
-                raw.extend((217, 119, 6, 255))
-            else:
-                raw.extend((255, 251, 235, 255))
+            raw.extend((217, 119, 6, 255) if is_binder else (255, 251, 235, 255))
     def chunk(tag, data):
         return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
     ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
@@ -422,12 +430,8 @@ def ops_icon():
 @app.route("/manifest.json")
 def ops_manifest():
     return jsonify({
-        "name": "Ops",
-        "short_name": "Ops",
-        "start_url": "/app",
-        "display": "standalone",
-        "background_color": "#0f172a",
-        "theme_color": "#78350f",
+        "name": "Ops", "short_name": "Ops", "start_url": "/app", "display": "standalone",
+        "background_color": "#0f172a", "theme_color": "#78350f",
         "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]
     })
 
@@ -438,17 +442,15 @@ def index():
 
 @app.route("/api/cf_dash")
 def api_cf_dash():
-    if not check_pin(request.args.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
+    if not check_pin(request.args.get("pin")): return jsonify({"error": "Unauthorized"}), 401
     return jsonify({"ok": True})
 
 @app.route("/api/cf_chat", methods=["POST"])
 def api_cf_chat():
     data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
+    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
     try:
-        rep = process_message("cf_admin", data.get("text", ""), data.get("imgs", []))
+        rep = process_message("cf_admin", data.get("text", ""), data.get("imgs", []), data.get("mode", "chat"))
         return jsonify({"reply": rep})
     except Exception as e:
         return jsonify({"reply": f"⚠️ 系統錯誤：{str(e)}"})
@@ -456,4 +458,8 @@ def api_cf_chat():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
-# === [PART 3B/3] END ===
+# === [PART 6/6] END ===
+
+
+
+
