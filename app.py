@@ -450,15 +450,78 @@ checkAuth();
 
 
 
+
+
+
 # === [PART 6/6] START ===
 # 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由與伺服器啟動入口
-# (請將完整的 [PART 6/6] 程式碼貼回此處，包含 build_ops_png、icon.png、manifest.json、/app 路由、/api/cf_dash、/api/cf_chat 與 if __name__ == '__main__': 啟動判斷)
+def build_ops_png():
+    import zlib, struct
+    w, h = 192, 192
+    raw = bytearray()
+    binders = [(34, 70), (78, 114), (122, 158)]
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            is_binder = False
+            if 28 <= y <= 164:
+                for bx1, bx2 in binders:
+                    if bx1 <= x <= bx2:
+                        is_binder = True
+                        cx = (bx1 + bx2) // 2
+                        if 44 <= y <= 98 and (bx1 + 6) <= x <= (bx2 - 6):
+                            if not ((52 <= y <= 57 or 68 <= y <= 73) and (bx1 + 10) <= x <= (bx2 - 10)):
+                                is_binder = False
+                        elif (x - cx) ** 2 + (y - 140) ** 2 <= 81:
+                            is_binder = False
+                        break
+            raw.extend((217, 119, 6, 255) if is_binder else (255, 251, 235, 255))
+    def chunk(tag, data):
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+    ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+
+def check_pin(req_pin):
+    expected = str(APP_PIN or "").strip()
+    return (not expected) or (str(req_pin or "").strip() == expected)
+
+@app.route("/icon.png")
+def ops_icon():
+    from flask import Response
+    return Response(build_ops_png(), mimetype="image/png")
+
+@app.route("/manifest.json")
+def ops_manifest():
+    return jsonify({
+        "name": "Ops", "short_name": "Ops", "start_url": "/app", "display": "standalone",
+        "background_color": "#0f172a", "theme_color": "#78350f",
+        "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]
+    })
+
+@app.route("/")
+@app.route("/app")
+def index():
+    return render_template_string(HTML_CF)
+
+@app.route("/api/cf_dash")
+def api_cf_dash():
+    if not check_pin(request.args.get("pin")): return jsonify({"error": "Unauthorized"}), 401
+    return jsonify({"ok": True})
+
+@app.route("/api/cf_chat", methods=["POST"])
+def api_cf_chat():
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
+    try:
+        rep = process_message("cf_admin", data.get("text", ""), data.get("imgs", []), data.get("mode", "chat"))
+        return jsonify({"reply": rep})
+    except Exception as e:
+        return jsonify({"reply": f"⚠️ 系統錯誤：{str(e)}"})
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 6/6] END ===
-
-
 
 
 
