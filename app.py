@@ -12,7 +12,8 @@
 #    - PART 2/6 ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
 #    - PART 3/6 ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
 #    - PART 4/6 ：CF_PROMPT 結構化指令（雙表6欄 + 日曆新增/改期/刪除預覽）與直出攔截引擎。
-#    - PART 5/6 ：前端自適應深色網頁（簡化歡迎語、統一焦糖琥珀色 UI、6個核心按鈕、跳秒計時、圖片壓縮及55s超時）。
+#    - PART 5/6 ：前端自適應深色網頁（固定 app-shell 闊度、頂列本月統計/日程、底列相機/維修/採購/確認/取消、
+#                 跳秒計時、圖片壓縮及 55s 超時）。
 #    - PART 6/6 ：OPS 圖示動態生成、PWA Manifest、Flask API 路由與伺服器啟動入口。
 #
 # 二、AI 模型與效能紀律
@@ -32,9 +33,12 @@
 #    行程（格式：11 Nov (Mon)，含時間與活動標題）。
 # 5. 本月統計固定格式        ：由後端直出「維修:$金額 / 採購:$金額 / 合共:$金額」及各部門明細
 #    （維修：部門, 次數, $金額；採購：部門, $金額）。
-# 6. 前端 UI/UX 與相片記帳   ：簡化開場白「🏢 Ops 已就緒」，全系統用戶氣泡、發送掣及快捷按鈕統一採用
-#    焦糖琥珀色（#9a5b13），配置 6 個核心按鈕（✅ 確認、🗑️ 取消、🔧 維修、🛒 採購、📊 本月統計、📅 日程）；
-#    支援直接上傳單據/報價單相片解析維修或採購預覽確認（已移除獨立單據OCR模式）。
+# 6. 前端 UI/UX 與三層順手排版：
+#    - 固定 .app-shell（100dvh 貼齊手機螢幕，平板/桌面居中 960px 邊框），統一焦糖琥珀色（#9a5b13）與
+#      深色主題欄（#1e293b），簡化開場白「🏢 Ops 已就緒」。
+#    - 頂部查詢列：📊 本月統計、📅 日程（滿版均分）。
+#    - 底部操作列（緊貼輸入框上方）：📷（上傳單據相片）、🔧 維修、🛒 採購、✅ 確認、🗑️ 取消。
+#    - 最底純文字輸入列：輸入框與發送掣，保留最大打字空間（支援直接拍單據/報價單解析入表）。
 #
 # 四、Render 部署與環境變數
 # ------------------------------------------------------------------------------
@@ -42,7 +46,6 @@
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
 # ==============================================================================
-
 
 
 
@@ -393,32 +396,43 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 # === [PART 5/6] START ===
-# 功能：前端自適應深色網頁（簡化歡迎語、統一焦糖琥珀色 UI、6個核心按鈕、跳秒計時及圖片壓縮）
+# 功能：前端自適應深色網頁（固定app-shell闊度、頂列本月統計/日程、底列相機/維修/採購/確認/取消、跳秒計時及圖片壓縮）
 HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#78350f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
+<meta name="theme-color" content="#1e293b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
-*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
-#chat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px;max-width:960px;width:100%;margin:0 auto}
-.msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;position:relative}
-.u{align-self:flex-end;background:#9a5b13}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#090d16;color:#f8fafc;display:flex;justify-content:center}
+.app-shell{width:100%;max-width:960px;height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b}
+.top-bar{flex-shrink:0;width:100%;display:flex;gap:8px;padding:8px 12px;background:#1e293b;border-bottom:1px solid #334155;z-index:10}
+#chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word;overflow-wrap:anywhere}
+.u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
 .ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px}
-.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b;max-width:960px;width:100%;margin:0 auto}
-.chip{background:#9a5b13;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
-.inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center;max-width:960px;width:100%;margin:0 auto}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
-button.send{flex-shrink:0;background:#9a5b13;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
-</style></head><body>
+.bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:7px 10px 4px;background:#1e293b;border-top:1px solid #334155;align-items:center}
+.chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:none;padding:0 6px;border-radius:999px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
+.chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
+.ico-btn{height:34px;padding:0 12px;font-size:17px;cursor:pointer;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:999px}
+.inp{flex-shrink:0;width:100%;display:flex;gap:8px;padding:4px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
+input[type=text]{flex:1;min-width:0;height:40px;padding:0 14px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
+button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 18px;border-radius:999px;font-weight:600;cursor:pointer}
+</style></head><body><div class="app-shell">
+<div class="top-bar">
+  <button class="chip ok" onclick="quick('本月統計')">📊 本月統計</button>
+  <button class="chip ok" onclick="quick('日程')">📅 日程</button>
+</div>
 <div id="chat"><div class="msg b">🏢 Ops 已就緒</div></div>
 <div class="bar">
-  <button class="chip" onclick="quick('ok')">✅ 確認</button>
-  <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
+  <label class="ico-btn" title="上傳單據相片">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
   <button class="chip" onclick="fillTpl('m')">🔧 維修</button>
   <button class="chip" onclick="fillTpl('p')">🛒 採購</button>
-  <button class="chip" onclick="quick('本月統計')">📊 本月統計</button>
-  <button class="chip" onclick="quick('日程')">📅 日程</button>
+  <button class="chip ok" onclick="quick('ok')">✅ 確認</button>
+  <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
 </div>
-<div class="inp"><label style="font-size:22px;cursor:pointer;padding:2px 4px;flex-shrink:0">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
-<input type="text" id="txt" placeholder="輸入維修、採購、日程或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
-<button class="send" onclick="sendMsg('chat')">發送</button></div>
+<div class="inp">
+  <input type="text" id="txt" placeholder="輸入維修、採購、日程或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
+  <button class="send" onclick="sendMsg('chat')">發送</button>
+</div>
+</div>
 <script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
@@ -446,7 +460,6 @@ async function sendMsg(mode="chat"){
 checkAuth();
 </script></body></html>"""
 # === [PART 5/6] END ===
-
 
 
 
