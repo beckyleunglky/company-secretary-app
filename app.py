@@ -450,6 +450,13 @@ checkAuth();
 
 
 
+# === [PART 6/6] START ===
+# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由與伺服器啟動入口
+# (請將完整的 [PART 6/6] 程式碼貼回此處，包含 build_ops_png、icon.png、manifest.json、/app 路由、/api/cf_dash、/api/cf_chat 與 if __name__ == '__main__': 啟動判斷)
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
+# === [PART 6/6] END ===
 
 
 
