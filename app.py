@@ -6,19 +6,21 @@
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 60-80 行必須按功能拆分為多段，
 #    統一採用純順序編號（PART 1/6 至 PART 6/6，不使用 A/B 分段），每段加上清晰起止標記
-#    （# === [PART X/6] START/END ===）與一行中文功能備註。
+#    （# === [PART X/6] START/END ===）與一行中文功能備註；修改任何分段必須輸出 100% 完整逐行版。
 # 2. 全檔模組架構（純順序 PART 1/6 至 PART 6/6，無 A/B 分段）：
 #    - PART 1/6 ：開端總綱、基礎設定、GAS 試算表與共用 Google Calendar 讀寫（附具體錯誤回報）及 ops_logs 記憶。
 #    - PART 2/6 ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
-#    - PART 3/6 ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與單據 OCR 辨識。
+#    - PART 3/6 ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
 #    - PART 4/6 ：CF_PROMPT 結構化指令（雙表6欄 + 日曆新增/改期/刪除預覽）與直出攔截引擎。
-#    - PART 5/6 ：前端自適應深色網頁（簡化歡迎語、統一焦糖琥珀色 UI、7個核心按鈕、圖片壓縮及55s超時）。
+#    - PART 5/6 ：前端自適應深色網頁（簡化歡迎語、統一焦糖琥珀色 UI、6個核心按鈕、跳秒計時、圖片壓縮及55s超時）。
 #    - PART 6/6 ：OPS 圖示動態生成、PWA Manifest、Flask API 路由與伺服器啟動入口。
 #
 # 二、AI 模型與效能紀律
 # ------------------------------------------------------------------------------
 # 1. 零硬編碼模型版本：動態過濾預覽/實驗版（preview/exp），優先選用穩定正式版模型（Groq 優先，
 #    Gemini 採用 google-genai SDK 自動降級重試），絕不寫死具體模型版本號。
+# 2. 新版 SDK 圖片傳送規範：所有傳入 google-genai 的 Base64 圖片必須使用 types.Part.from_bytes(...)
+#    標準物件封裝，嚴禁直接傳入原始字典。
 #
 # 三、核心功能、UI 規範與 Google Sheets / Calendar 標準（Asia/Hong_Kong 時區）
 # ------------------------------------------------------------------------------
@@ -30,9 +32,9 @@
 #    行程（格式：11 Nov (Mon)，含時間與活動標題）。
 # 5. 本月統計固定格式        ：由後端直出「維修:$金額 / 採購:$金額 / 合共:$金額」及各部門明細
 #    （維修：部門, 次數, $金額；採購：部門, $金額）。
-# 6. 前端 UI/UX 與 OCR 模式  ：簡化開場白「🏢 Ops 已就緒」，全系統用戶氣泡、發送掣及快捷按鈕統一採用
-#    焦糖琥珀色（#9a5b13），配置 7 個核心按鈕（確認、取消、維修、採購、單據OCR、本月統計、日程）；
-#    單據 OCR 支援一鍵複製，不寫入資料表或 logs。
+# 6. 前端 UI/UX 與相片記帳   ：簡化開場白「🏢 Ops 已就緒」，全系統用戶氣泡、發送掣及快捷按鈕統一採用
+#    焦糖琥珀色（#9a5b13），配置 6 個核心按鈕（✅ 確認、🗑️ 取消、🔧 維修、🛒 採購、📊 本月統計、📅 日程）；
+#    支援直接上傳單據/報價單相片解析維修或採購預覽確認（已移除獨立單據OCR模式）。
 #
 # 四、Render 部署與環境變數
 # ------------------------------------------------------------------------------
@@ -40,6 +42,7 @@
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
 # ==============================================================================
+
 
 
 
@@ -237,9 +240,8 @@ def format_upcoming_cal(events, cur_date):
 
 
 
-
 # === [PART 3/5] START ===
-# 功能：零硬編碼動態模型抓取（過濾 preview/exp）、Groq + google-genai 雙引擎與單據 OCR
+# 功能：零硬編碼動態模型抓取（過濾 preview/exp）與 Groq + google-genai 雙引擎呼叫
 import base64
 
 def get_live_groq_models(g_host, headers, need_vision):
@@ -311,12 +313,8 @@ def call_ai(prompt_text, sys_prompt, img_b64_list=None, as_json=True):
             except Exception as ex: errs.append(f"Gemini({m_id}):{str(ex)}")
 
     raise Exception("AI 服務繁忙 (" + ", ".join(errs) + ")")
-
-def run_ocr(text, img_b64_list):
-    if not img_b64_list: return "⚠️ 請先按 📷 上傳單據或文件相片再使用 OCR 辨識。"
-    ocr_sys = "你係極速行政 OCR 助手。請準確提取相片中所有文字、項目、數量、單價、總金額及日期，保持整齊排版，不加任何廢話解釋。"
-    return call_ai(text or "請完整辨識圖片文字與單據明細", ocr_sys, img_b64_list, as_json=False)
 # === [PART 3/5] END ===
+
 
 
 
@@ -334,7 +332,6 @@ CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫及共
 4. 若 intent 為 query，核對歷史紀錄與未來日程，用專業簡潔廣東話回答。"""
 
 def process_message(user_id, text, img_b64_list=None, mode="chat"):
-    if mode == "ocr": return run_ocr(text, img_b64_list)
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     cur_date, cur_time = hk_now.strftime("%Y-%m-%d"), hk_now.strftime("%H:%M")
     ts_full = f"{cur_date} {cur_time}"
@@ -395,9 +392,8 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 
-
 # === [PART 5/6] START ===
-# 功能：前端自適應深色網頁（簡化歡迎語、統一焦糖琥珀色 UI、7個核心按鈕及圖片壓縮）
+# 功能：前端自適應深色網頁（簡化歡迎語、統一焦糖琥珀色 UI、6個核心按鈕、跳秒計時及圖片壓縮）
 HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#78350f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
@@ -405,7 +401,7 @@ HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewpo
 #chat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px;max-width:960px;width:100%;margin:0 auto}
 .msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;position:relative}
 .u{align-self:flex-end;background:#9a5b13}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px}.cp{margin-top:6px;background:#334155;color:#fff;border:none;padding:4px 10px;border-radius:8px;font-size:12px;cursor:pointer}
+.ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px}
 .bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b;max-width:960px;width:100%;margin:0 auto}
 .chip{background:#9a5b13;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
 .inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center;max-width:960px;width:100%;margin:0 auto}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
@@ -417,7 +413,6 @@ button.send{flex-shrink:0;background:#9a5b13;color:#fff;border:none;padding:10px
   <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
   <button class="chip" onclick="fillTpl('m')">🔧 維修</button>
   <button class="chip" onclick="fillTpl('p')">🛒 採購</button>
-  <button class="chip" onclick="sendMsg('ocr')">🖼️ 單據OCR</button>
   <button class="chip" onclick="quick('本月統計')">📊 本月統計</button>
   <button class="chip" onclick="quick('日程')">📅 日程</button>
 </div>
@@ -429,22 +424,24 @@ let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼："
 if(pin) localStorage.setItem("cf_pin", pin);
 async function checkAuth(){try{let r=await fetch("/api/cf_dash?pin="+encodeURIComponent(pin||""));if(r.status===401){localStorage.removeItem("cf_pin");alert("PIN 錯誤");location.reload();}}catch(e){}}
 function nowHM(){let d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");}
-function addMsg(t,cls,withCopy=false){let d=document.createElement("div");d.className="msg "+cls;d.innerText=t;if(withCopy){let b=document.createElement("button");b.className="cp";b.innerText="📋 一鍵複製";b.onclick=()=>{navigator.clipboard.writeText(t);b.innerText="✅ 已複製";};d.appendChild(document.createElement("br"));d.appendChild(b);}let s=document.createElement("span");s.className="ts";s.innerText=nowHM();d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return d;}
+function addMsg(t,cls){let d=document.createElement("div");d.className="msg "+cls;let body=document.createElement("div");body.innerText=t;let s=document.createElement("span");s.className="ts";s.innerText=nowHM();d.appendChild(body);d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return body;}
 function quick(t){document.getElementById("txt").value=t;sendMsg("chat");}
 function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額：";inp.focus();}
 function compressImg(file){return new Promise(res=>{let fr=new FileReader();fr.onload=()=>{let img=new Image();img.onload=()=>{let w=img.width,h=img.height,max=1280;if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}let cv=document.createElement("canvas");cv.width=w;cv.height=h;cv.getContext("2d").drawImage(img,0,0,w,h);res({mime:"image/jpeg",data:cv.toDataURL("image/jpeg",0.75).split(",").pop()});};img.src=fr.result;};fr.readAsDataURL(file);});}
 async function sendMsg(mode="chat"){
   let inp=document.getElementById("txt"),fileList=Array.from(document.getElementById("imgs").files).slice(0,3),val=inp.value.trim();
   if(!val&&fileList.length===0)return;
-  addMsg(val||(mode==="ocr"?"[OCR 辨識 "+fileList.length+" 張相片]":"[傳送 "+fileList.length+" 張單據/相片]"),"u");inp.value="";
+  addMsg(val||("[傳送 "+fileList.length+" 張單據/相片]"),"u");inp.value="";
   let imgs=[];for(const f of fileList)imgs.push(await compressImg(f));document.getElementById("imgs").value="";
-  let waitMsg=addMsg("⏳ 雲端處理中（如休眠喚醒需約 20-50 秒）...","b");
+  let sec=0,waitBody=addMsg("⏳ 雲端處理中... (0s)","b");
+  let iv=setInterval(()=>{sec++;waitBody.innerText="⏳ 雲端處理中... ("+sec+"s)";},1000);
   const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),55000);
   try{
     let r=await fetch("/api/cf_chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,imgs:imgs,mode:mode}),signal:ctrl.signal});
-    clearTimeout(timer);let d=await r.json();waitMsg.remove();
-    addMsg(d.reply||d.error||"無回應","b",mode==="ocr");
-  }catch(e){clearTimeout(timer);waitMsg.innerText=e.name==="AbortError"?"⚠️ 請求超時（55秒），請重試一次。":"⚠️ 連線錯誤："+e.message;}
+    clearTimeout(timer);clearInterval(iv);let d=await r.json();
+    waitBody.innerText=d.reply||d.error||"無回應";
+  }catch(e){clearTimeout(timer);clearInterval(iv);waitBody.innerText=e.name==="AbortError"?"⚠️ 請求超時（55秒），請重試一次。":"⚠️ 連線錯誤："+e.message;}
+  let c=document.getElementById("chat");c.scrollTop=c.scrollHeight;
 }
 checkAuth();
 </script></body></html>"""
@@ -456,75 +453,11 @@ checkAuth();
 
 
 
-# === [PART 6/6] START ===
-# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由與伺服器啟動入口
-def build_ops_png():
-    import zlib, struct
-    w, h = 192, 192
-    raw = bytearray()
-    binders = [(34, 70), (78, 114), (122, 158)]
-    for y in range(h):
-        raw.append(0)
-        for x in range(w):
-            is_binder = False
-            if 28 <= y <= 164:
-                for bx1, bx2 in binders:
-                    if bx1 <= x <= bx2:
-                        is_binder = True
-                        cx = (bx1 + bx2) // 2
-                        if 44 <= y <= 98 and (bx1 + 6) <= x <= (bx2 - 6):
-                            if not ((52 <= y <= 57 or 68 <= y <= 73) and (bx1 + 10) <= x <= (bx2 - 10)):
-                                is_binder = False
-                        elif (x - cx) ** 2 + (y - 140) ** 2 <= 81:
-                            is_binder = False
-                        break
-            raw.extend((217, 119, 6, 255) if is_binder else (255, 251, 235, 255))
-    def chunk(tag, data):
-        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
-    ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
 
-def check_pin(req_pin):
-    expected = str(APP_PIN or "").strip()
-    return (not expected) or (str(req_pin or "").strip() == expected)
 
-@app.route("/icon.png")
-def ops_icon():
-    from flask import Response
-    return Response(build_ops_png(), mimetype="image/png")
 
-@app.route("/manifest.json")
-def ops_manifest():
-    return jsonify({
-        "name": "Ops", "short_name": "Ops", "start_url": "/app", "display": "standalone",
-        "background_color": "#0f172a", "theme_color": "#78350f",
-        "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]
-    })
 
-@app.route("/")
-@app.route("/app")
-def index():
-    return render_template_string(HTML_CF)
 
-@app.route("/api/cf_dash")
-def api_cf_dash():
-    if not check_pin(request.args.get("pin")): return jsonify({"error": "Unauthorized"}), 401
-    return jsonify({"ok": True})
-
-@app.route("/api/cf_chat", methods=["POST"])
-def api_cf_chat():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
-    try:
-        rep = process_message("cf_admin", data.get("text", ""), data.get("imgs", []), data.get("mode", "chat"))
-        return jsonify({"reply": rep})
-    except Exception as e:
-        return jsonify({"reply": f"⚠️ 系統錯誤：{str(e)}"})
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
-# === [PART 6/6] END ===
 
 
 
