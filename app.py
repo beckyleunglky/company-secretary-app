@@ -12,8 +12,8 @@
 #    - PART 2/6 ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
 #    - PART 3/6 ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
 #    - PART 4/6 ：CF_PROMPT 結構化指令（雙表6欄 + 日曆新增/改期/刪除預覽）與直出攔截引擎。
-#    - PART 5/6 ：前端自適應深色網頁（固定 app-shell 闊度、頂列本月統計/日程、底列相機/維修/採購/確認/取消、
-#                 跳秒計時、圖片壓縮及 55s 超時）。
+#    - PART 5/6 ：前端自適應深色網頁（固定 app-shell 闊度、本地最後 10 條對話記憶、點擊氣泡靜音複製、
+#                 頂列本月統計/日程、底列相機/維修/採購/確認/取消、跳秒計時、圖片壓縮及 55s 超時）。
 #    - PART 6/6 ：OPS 圖示動態生成、PWA Manifest、Flask API 路由與伺服器啟動入口。
 #
 # 二、AI 模型與效能紀律
@@ -33,12 +33,14 @@
 #    行程（格式：11 Nov (Mon)，含時間與活動標題）。
 # 5. 本月統計固定格式        ：由後端直出「維修:$金額 / 採購:$金額 / 合共:$金額」及各部門明細
 #    （維修：部門, 次數, $金額；採購：部門, $金額）。
-# 6. 前端 UI/UX 與三層順手排版：
+# 6. 前端 UI/UX 與互動體驗   ：
 #    - 固定 .app-shell（100dvh 貼齊手機螢幕，平板/桌面居中 960px 邊框），統一焦糖琥珀色（#9a5b13）與
 #      深色主題欄（#1e293b），簡化開場白「🏢 Ops 已就緒」。
 #    - 頂部查詢列：📊 本月統計、📅 日程（滿版均分）。
 #    - 底部操作列（緊貼輸入框上方）：📷（上傳單據相片）、🔧 維修、🛒 採購、✅ 確認、🗑️ 取消。
 #    - 最底純文字輸入列：輸入框與發送掣，保留最大打字空間（支援直接拍單據/報價單解析入表）。
+#    - 本地記憶與氣泡複製：透過 localStorage["cf_recent_msgs"] 本地記憶並還原最近 10 條對話氣泡防重複輸入；
+#      輕點任何氣泡即可無彈窗靜音複製內容（時間戳短暫變「✅ 已複製」，反白選字時不誤觸）。
 #
 # 四、Render 部署與環境變數
 # ------------------------------------------------------------------------------
@@ -46,7 +48,6 @@
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
 # ==============================================================================
-
 
 
 
@@ -395,8 +396,9 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 
+
 # === [PART 5/6] START ===
-# 功能：前端自適應深色網頁（固定app-shell闊度、頂列本月統計/日程、底列相機/維修/採購/確認/取消、跳秒計時及圖片壓縮）
+# 功能：前端自適應深色網頁（固定app-shell闊度、本地最後10條對話記憶、點擊氣泡靜音複製、頂列統計/日程、底列操作列）
 HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
@@ -405,7 +407,7 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .app-shell{width:100%;max-width:960px;height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b}
 .top-bar{flex-shrink:0;width:100%;display:flex;gap:8px;padding:8px 12px;background:#1e293b;border-bottom:1px solid #334155;z-index:10}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
-.msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word;overflow-wrap:anywhere}
+.msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word;overflow-wrap:anywhere;cursor:pointer}
 .u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
 .ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px}
 .bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:7px 10px 4px;background:#1e293b;border-top:1px solid #334155;align-items:center}
@@ -420,7 +422,7 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
   <button class="chip ok" onclick="quick('本月統計')">📊 本月統計</button>
   <button class="chip ok" onclick="quick('日程')">📅 日程</button>
 </div>
-<div id="chat"><div class="msg b">🏢 Ops 已就緒</div></div>
+<div id="chat"></div>
 <div class="bar">
   <label class="ico-btn" title="上傳單據相片">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
   <button class="chip" onclick="fillTpl('m')">🔧 維修</button>
@@ -436,16 +438,33 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 <script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
+let savedMsgs = [];
+try { savedMsgs = JSON.parse(localStorage.getItem("cf_recent_msgs") || "[]"); } catch(e) { savedMsgs = []; }
+function saveLocalMsgs(){ try { localStorage.setItem("cf_recent_msgs", JSON.stringify(savedMsgs.slice(-10))); } catch(e) {} }
+function copySilent(txt, onDone){
+  if(!txt) return;
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(()=>{if(onDone)onDone();}).catch(()=>{let ta=document.createElement("textarea");ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand("copy");document.body.removeChild(ta);if(onDone)onDone();});
+  } else { let ta=document.createElement("textarea");ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand("copy");document.body.removeChild(ta);if(onDone)onDone(); }
+}
 async function checkAuth(){try{let r=await fetch("/api/cf_dash?pin="+encodeURIComponent(pin||""));if(r.status===401){localStorage.removeItem("cf_pin");alert("PIN 錯誤");location.reload();}}catch(e){}}
 function nowHM(){let d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");}
-function addMsg(t,cls){let d=document.createElement("div");d.className="msg "+cls;let body=document.createElement("div");body.innerText=t;let s=document.createElement("span");s.className="ts";s.innerText=nowHM();d.appendChild(body);d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return body;}
+function addMsg(t,cls,tmStr){
+  let d=document.createElement("div");d.className="msg "+cls;d.title="輕點複製內容";
+  let body=document.createElement("div");body.innerText=t;
+  let origT=tmStr||nowHM();
+  let s=document.createElement("span");s.className="ts";s.innerText=origT;
+  d.onclick=()=>{let sel=window.getSelection?window.getSelection().toString():"";if(sel)return;copySilent(body.innerText,()=>{s.innerText="✅ 已複製";s.style.opacity="1";setTimeout(()=>{s.innerText=origT;s.style.opacity=".65";},1200);});};
+  d.appendChild(body);d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return body;
+}
 function quick(t){document.getElementById("txt").value=t;sendMsg("chat");}
 function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額：";inp.focus();}
 function compressImg(file){return new Promise(res=>{let fr=new FileReader();fr.onload=()=>{let img=new Image();img.onload=()=>{let w=img.width,h=img.height,max=1280;if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}let cv=document.createElement("canvas");cv.width=w;cv.height=h;cv.getContext("2d").drawImage(img,0,0,w,h);res({mime:"image/jpeg",data:cv.toDataURL("image/jpeg",0.75).split(",").pop()});};img.src=fr.result;};fr.readAsDataURL(file);});}
 async function sendMsg(mode="chat"){
   let inp=document.getElementById("txt"),fileList=Array.from(document.getElementById("imgs").files).slice(0,3),val=inp.value.trim();
   if(!val&&fileList.length===0)return;
-  addMsg(val||("[傳送 "+fileList.length+" 張單據/相片]"),"u");inp.value="";
+  let uShow=val||("[傳送 "+fileList.length+" 張單據/相片]"),uTm=nowHM();
+  addMsg(uShow,"u",uTm);savedMsgs.push({role:"u",text:uShow,tm:uTm});saveLocalMsgs();inp.value="";
   let imgs=[];for(const f of fileList)imgs.push(await compressImg(f));document.getElementById("imgs").value="";
   let sec=0,waitBody=addMsg("⏳ 雲端處理中... (0s)","b");
   let iv=setInterval(()=>{sec++;waitBody.innerText="⏳ 雲端處理中... ("+sec+"s)";},1000);
@@ -453,13 +472,17 @@ async function sendMsg(mode="chat"){
   try{
     let r=await fetch("/api/cf_chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,imgs:imgs,mode:mode}),signal:ctrl.signal});
     clearTimeout(timer);clearInterval(iv);let d=await r.json();
-    waitBody.innerText=d.reply||d.error||"無回應";
+    let rep=d.reply||d.error||"無回應";waitBody.innerText=rep;
+    savedMsgs.push({role:"b",text:rep,tm:nowHM()});saveLocalMsgs();
   }catch(e){clearTimeout(timer);clearInterval(iv);waitBody.innerText=e.name==="AbortError"?"⚠️ 請求超時（55秒），請重試一次。":"⚠️ 連線錯誤："+e.message;}
   let c=document.getElementById("chat");c.scrollTop=c.scrollHeight;
 }
+addMsg("🏢 Ops 已就緒","b");
+savedMsgs.slice(-10).forEach(m=>addMsg(m.text,m.role,m.tm));
 checkAuth();
 </script></body></html>"""
 # === [PART 5/6] END ===
+
 
 
 
