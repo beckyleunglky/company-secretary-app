@@ -8,14 +8,14 @@
 #    （如 PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）與一行中文功能備註；
 #    修改任何分段必須輸出 100% 完整逐行版。
 # 2. 全檔模組架構（PART 1/6 至 PART 6/6，第 5 段依功能細分為 5A/5B/5C）：
-#    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 雙向勾選、徹底過濾標題列與上限 30 條排序）與共用日曆讀寫。
+#    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 最新狀態合併、徹底過濾標題列與上限 30 條排序）與共用日曆讀寫。
 #    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
 #    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
 #    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + 日曆新增/改期/刪除預覽）與直出攔截引擎。
 #    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、頂列本月統計/日程/TO-DO、彈窗動態日期標題、
 #                       極簡 To do... 輸入框、今日暖焦糖高亮、垂直對齊打勾清單、本地10條記憶與氣泡複製）。
-#    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask 路由（含 /api/cf_todos、/api/cf_todo_add、
-#                       /api/cf_todo_toggle）與伺服器啟動入口。
+#    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask 路由（含未來7日精準日曆對照 TO-DO 新增與永久
+#                       Tick/Untick 追加接口）與伺服器啟動入口。
 #
 # 二、AI 模型與效能紀律
 # ------------------------------------------------------------------------------
@@ -30,11 +30,11 @@
 # 2. Purchasing（嚴格 6 欄） ：[日期(YYYY-MM-DD), 部門, 項目, 數量(純數字), 單價(純數字), 總金額(純數字)]
 # 3. TO-DO（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
 #    - 欄位：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
-#    - 統一顯示與視覺高亮：AI 自動換算日期與星期，統一格式化為兩位數日期「XX號 星期幾 事項」
-#      （如「02號 星期三 掉單」、「10號 星期四 印Menu」），前端以固定 96px 等寬欄位垂直對齊；
-#      今日未完成事項自動套用暖焦糖深棕底（#2a1808）＋琥珀金邊框（#d97706）＋亮奶油金日期（#fde68a）高亮。
-#    - 上限與過濾：徹底過濾標題列（執行時間/事項內容），未完成項目按時間由近到遠排序，連同近期已完成項目
-#      上限最多顯示 30 條。
+#    - 精準日曆對照與視覺高亮：後端直接生成未來 7 日精準日曆對照表（杜絕星期算錯），統一格式化為兩位數日期
+#      「XX號 星期幾 事項」（如「02號 星期三 掉單」、「03號 星期四 通知水吧關冰粒機」），前端以固定 96px
+#      等寬欄位垂直對齊；今日未完成事項套用暖焦糖深棕底（#2a1808）＋琥珀金邊框（#d97706）＋亮奶油金日期高亮。
+#    - 永久狀態保存（Append-Only 合併）：每次 Tick / Untick 透過 action: "append" 追加最新狀態列，讀取時以
+#      同一事項（due|task）最後一筆狀態為準，免改 GAS 即可跨重整永久保存；徹底過濾標題列並設上限最多 30 條。
 #    - 互動操作：頂列第三位「📌 TO-DO」打開彈窗（標題動態顯示「📌 To-Do YYYY-M-D」），內建極簡「To do...」
 #      輸入框與「➕ 新增」掣；每項支援雙向點擊切換 Tick（⬜ → ✅ done）與 Untick（✅ → ⬜ todo）。
 # 4. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
@@ -61,9 +61,8 @@
 
 
 
-
 # === [PART 1/6] START ===
-# 功能：開端設定、GAS 試算表（含TO-DO雙向勾選、徹底過濾標題列與上限30條排序）與共用 Google Calendar 讀寫引擎
+# 功能：開端設定、GAS 試算表（含TO-DO最新狀態合併、徹底過濾標題列與上限30條排序）與共用 Google Calendar 讀寫引擎
 import os, re, json, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -139,18 +138,10 @@ def write_rows(sheet, rows):
         except Exception:
             return False
 
-def update_sheet_row(sheet, row_index, row_vals):
-    with WRITE_LOCK:
-        try:
-            res = requests.post(GAS_WEBAPP_URL, json={"action": "update", "sheet": sheet, "row_index": row_index, "row": row_vals}, timeout=15)
-            return res.status_code == 200
-        except Exception:
-            return False
-
 def get_sorted_todos(todo_rows=None):
     if todo_rows is None:
         _, todo_rows = fetch_sheet("TO-DO")
-    active, done_list = [], []
+    latest_map = {}
     for idx, r in enumerate(todo_rows or [], start=1):
         if not isinstance(r, list) or len(r) < 2: continue
         c0, task_txt = str(col(r, 0)).strip(), str(col(r, 1)).strip()
@@ -158,11 +149,10 @@ def get_sorted_todos(todo_rows=None):
         status = str(col(r, 2)).strip().lower() or "todo"
         dt_s = norm_dt_str(c0)
         created_s = str(col(r, 3)).strip()
-        item = {"row_index": idx, "due": dt_s, "task": task_txt, "status": status, "created": created_s}
-        if status == "done":
-            done_list.append(item)
-        else:
-            active.append(item)
+        key = f"{dt_s}|{task_txt}"
+        latest_map[key] = {"row_index": idx, "due": dt_s, "task": task_txt, "status": status, "created": created_s}
+    active = [v for v in latest_map.values() if v["status"] != "done"]
+    done_list = [v for v in latest_map.values() if v["status"] == "done"]
     active.sort(key=lambda x: x["due"])
     return (active + done_list[-6:])[:30]
 
@@ -663,8 +653,13 @@ HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 # === [PART 5C/6] END ===
 
 
+
+
+
+
+
 # === [PART 6/6] START ===
-# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含TO-DO兩位數補零「02號 星期三 事項」與雙向勾選）
+# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含未來7日精準日曆對照與永久Tick/Untick）
 def build_ops_png():
     import zlib, struct
     w, h = 192, 192
@@ -731,9 +726,16 @@ def api_cf_todo_add():
     if not txt: return jsonify({"error": "請輸入待辦事項"}), 400
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
-    sys_p = '你係短期7日隨手待辦拆解助手。將用戶輸入拆成獨立事項，輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM","task":"02號 星期三 事項內容"}]}。規則：task 必須統一格式化為兩位數日期「XX號 星期幾 事項」（1至9號必須補0如 02號 星期三 食飯、06號 星期日 搵阿慧、10號 星期四 印Menu）；due 則為對應精準排序時間（朝早09:00、中午12:30、下午15:00、傍晚18:00、晚/今晚20:00、無指定時間23:59）。'
+    wk_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+    cal_map = []
+    for i in range(8):
+        d = hk_now + timedelta(days=i)
+        tag = "今日" if i == 0 else ("明日" if i == 1 else ("後日" if i == 2 else ""))
+        cal_map.append(f"{tag} {d.strftime('%Y-%m-%d')} = {d.day:02d}號 {wk_zh[d.weekday()]}".strip())
+    sys_p = '你係短期7日隨手待辦拆解助手。必須嚴格對照「未來7日精準日曆」換算日期與星期，輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM","task":"XX號 星期X 事項內容"}]}。規則：task 必須統一為兩位數日期「XX號 星期幾 事項」（如「02號 星期三 掉單」、「03號 星期四 通知水吧關冰粒機」）；due 則為對應日期＋排序時間（朝早09:00、中午12:30、下午15:00、傍晚18:00、晚/今晚20:00、無指定時間23:59）。'
     try:
-        res = call_ai(f"目前香港時間：{ts_full} ({hk_now.strftime('%A')})\n用戶輸入：{txt}", sys_p, None, as_json=True)
+        user_p = f"目前香港時間：{ts_full}\n未來7日精準日曆：\n" + "\n".join(cal_map) + f"\n用戶輸入：{txt}"
+        res = call_ai(user_p, sys_p, None, as_json=True)
         items = res.get("todos") or [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": txt}]
         rows = [[it.get("due", ts_full), it.get("task", txt), "todo", ts_full] for it in items if it.get("task")]
         if not write_rows("TO-DO", rows):
@@ -746,10 +748,12 @@ def api_cf_todo_add():
 def api_cf_todo_toggle():
     data = request.get_json(silent=True) or {}
     if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
-    row_idx = int(data.get("row_index", 0))
     new_status = "done" if str(data.get("status", "")).strip() == "done" else "todo"
-    if row_idx > 0:
-        update_sheet_row("TO-DO", row_idx, [data.get("due", ""), data.get("task", ""), new_status, data.get("created", "")])
+    due_s = str(data.get("due", "")).strip()
+    task_s = str(data.get("task", "")).strip()
+    created_s = str(data.get("created", "")).strip()
+    if task_s:
+        write_rows("TO-DO", [[due_s, task_s, new_status, created_s]])
     return jsonify({"ok": True})
 
 @app.route("/api/cf_chat", methods=["POST"])
@@ -766,4 +770,8 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 6/6] END ===
+
+
+
+
 
