@@ -4,17 +4,17 @@
 #
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
-# 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 60-80 行必須按功能拆分為多段，
-#    統一採用純順序編號（PART 1/6 至 PART 6/6，不使用 A/B 分段），每段加上清晰起止標記
-#    （# === [PART X/6] START/END ===）與一行中文功能備註；修改任何分段必須輸出 100% 完整逐行版。
-# 2. 全檔模組架構（純順序 PART 1/6 至 PART 6/6，無 A/B 分段）：
-#    - PART 1/6 ：開端總綱、基礎設定、GAS 試算表與共用 Google Calendar 讀寫（附具體錯誤回報）及 ops_logs 記憶。
-#    - PART 2/6 ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
-#    - PART 3/6 ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
-#    - PART 4/6 ：CF_PROMPT 結構化指令（雙表6欄 + 日曆新增/改期/刪除預覽）與直出攔截引擎。
-#    - PART 5/6 ：前端自適應深色網頁（固定 app-shell 闊度、本地最後 10 條對話記憶、點擊氣泡靜音複製、
-#                 頂列本月統計/日程、底列相機/維修/採購/確認/取消、跳秒計時、圖片壓縮及 55s 超時）。
-#    - PART 6/6 ：OPS 圖示動態生成、PWA Manifest、Flask API 路由與伺服器啟動入口。
+# 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 60-80 行必須按功能拆分為多段
+#    （如 PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）與一行中文功能備註；
+#    修改任何分段必須輸出 100% 完整逐行版。
+# 2. 全檔模組架構（PART 1/6 至 PART 6/6，第 5 段依功能細分為 5A/5B/5C）：
+#    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 讀寫更新）與共用 Google Calendar 讀寫引擎及 ops_logs 記憶。
+#    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
+#    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
+#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + 日曆新增/改期/刪除 + 隨手 TO-DO 自動排次序秒存）。
+#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、頂列 TO-DO 互動打勾彈窗/本月統計/日程、
+#                       本地最後 10 條對話記憶、點擊氣泡靜音複製、底列操作列與跳秒計時）。
+#    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask API 路由（含 /api/cf_todos 與 /api/cf_todo_done）與啟動入口。
 #
 # 二、AI 模型與效能紀律
 # ------------------------------------------------------------------------------
@@ -27,16 +27,21 @@
 # ------------------------------------------------------------------------------
 # 1. Maintenance（嚴格 6 欄）：[日期(YYYY-MM-DD), 維修部門, 項目, 位置(選填), 費用(純數字), 維修人]
 # 2. Purchasing（嚴格 6 欄） ：[日期(YYYY-MM-DD), 部門, 項目, 數量(純數字), 單價(純數字), 總金額(純數字)]
-# 3. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
-# 4. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
+# 3. TO-DO（嚴格 4 欄）      ：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
+#    - 隨手輸入自然語言（如「今日下午要頂更，聽晚要鎖門，今晚要買洗頭水」），AI 自動拆解並換算精準時間
+#      （朝早09:00、中午12:30、下午15:00、傍晚18:00、今晚/聽晚20:00、無指定時間23:59），無需確認直接秒存，
+#      並按時間先後順序排列回覆。
+#    - 頂部「📌 TO-DO」掣打開互動待辦面板，按時間由近到遠排序（過期標註 ⚠️ 已過期），輕點方格手動打勾即更新為 done。
+# 4. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
+# 5. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
 #    （無誤入主日曆 Fallback），支援自然語言新增、更改日期時間、取消日程；「📅 日程」按鈕直出未來 7 日
 #    行程（格式：11 Nov (Mon)，含時間與活動標題）。
-# 5. 本月統計固定格式        ：由後端直出「維修:$金額 / 採購:$金額 / 合共:$金額」及各部門明細
+# 6. 本月統計固定格式        ：由後端直出「維修:$金額 / 採購:$金額 / 合共:$金額」及各部門明細
 #    （維修：部門, 次數, $金額；採購：部門, $金額）。
-# 6. 前端 UI/UX 與互動體驗   ：
+# 7. 前端 UI/UX 與互動體驗   ：
 #    - 固定 .app-shell（100dvh 貼齊手機螢幕，平板/桌面居中 960px 邊框），統一焦糖琥珀色（#9a5b13）與
 #      深色主題欄（#1e293b），簡化開場白「🏢 Ops 已就緒」。
-#    - 頂部查詢列：📊 本月統計、📅 日程（滿版均分）。
+#    - 頂部查詢列：📌 TO-DO、📊 本月統計、📅 日程（三等分滿版）。
 #    - 底部操作列（緊貼輸入框上方）：📷（上傳單據相片）、🔧 維修、🛒 採購、✅ 確認、🗑️ 取消。
 #    - 最底純文字輸入列：輸入框與發送掣，保留最大打字空間（支援直接拍單據/報價單解析入表）。
 #    - 本地記憶與氣泡複製：透過 localStorage["cf_recent_msgs"] 本地記憶並還原最近 10 條對話氣泡防重複輸入；
@@ -52,8 +57,10 @@
 
 
 
+
+
 # === [PART 1/6] START ===
-# 功能：開端設定、GAS 試算表與共用 Google Calendar 讀寫引擎（附具體錯誤回報）及 ops_logs 記憶
+# 功能：開端設定、GAS 試算表（含TO-DO讀寫更新）與共用 Google Calendar 讀寫引擎及 ops_logs 記憶
 import os, re, json, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -85,6 +92,19 @@ def norm_date(val):
     m = re.search(r"(\d{4})[-/\s](\d{1,2})[-/\s](\d{1,2})", s)
     return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else s
 
+def norm_dt_str(val):
+    s = str(val).strip()
+    m_iso = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", s)
+    if m_iso:
+        dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
+        return dt.strftime("%Y-%m-%d %H:%M")
+    m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}))?", s)
+    if m:
+        hh = int(m.group(4)) if m.group(4) else 23
+        mm = int(m.group(5)) if m.group(5) else 59
+        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d} {hh:02d}:{mm:02d}"
+    return s
+
 def parse_num(val):
     m = re.search(r"[-+]?[\d.]+", str(val))
     return float(m.group()) if m else 0.0
@@ -103,8 +123,8 @@ def fetch_sheet(name):
     return name, []
 
 def read_all_sheets():
-    sheets = ["Maintenance", "Purchasing", "ops_logs", "Calendar"]
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    sheets = ["Maintenance", "Purchasing", "ops_logs", "Calendar", "TO-DO"]
+    with ThreadPoolExecutor(max_workers=5) as ex:
         return dict(ex.map(fetch_sheet, sheets))
 
 def write_rows(sheet, rows):
@@ -115,6 +135,31 @@ def write_rows(sheet, rows):
             return res.status_code == 200
         except Exception:
             return False
+
+def update_sheet_row(sheet, row_index, row_vals):
+    with WRITE_LOCK:
+        try:
+            res = requests.post(GAS_WEBAPP_URL, json={"action": "update", "sheet": sheet, "row_index": row_index, "row": row_vals}, timeout=15)
+            return res.status_code == 200
+        except Exception:
+            return False
+
+def get_sorted_todos(todo_rows=None):
+    if todo_rows is None:
+        _, todo_rows = fetch_sheet("TO-DO")
+    items = []
+    for idx, r in enumerate(todo_rows or [], start=1):
+        if not isinstance(r, list) or len(r) < 2: continue
+        if idx == 1 and str(col(r, 0)).strip() in ("執行時間", "時間", "time"): continue
+        status = str(col(r, 2)).strip().lower()
+        if status == "done": continue
+        dt_s = norm_dt_str(col(r, 0))
+        task_txt = str(col(r, 1)).strip()
+        created_s = str(col(r, 3)).strip()
+        if task_txt:
+            items.append({"row_index": idx, "due": dt_s, "task": task_txt, "status": status or "todo", "created": created_s})
+    items.sort(key=lambda x: x["due"])
+    return items
 
 def exec_cal_action(payload):
     with WRITE_LOCK:
@@ -140,6 +185,7 @@ def get_recent_ops_chat(logs_rows):
         if len(valid) >= 12: break
     return "\n".join(reversed(valid))
 # === [PART 1/6] END ===
+
 
 
 
@@ -322,18 +368,30 @@ def call_ai(prompt_text, sys_prompt, img_b64_list=None, as_json=True):
 
 
 
+
 # === [PART 4/6] START ===
-# 功能：CF_PROMPT 結構化指令（支援試算表入表及 Google Calendar 新增/改期/刪除預覽）
-CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫及共用 Google Calendar）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
-{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "reply": ""}
+# 功能：CF_PROMPT 結構化指令（支援試算表入表、Google Calendar 日程及隨手TO-DO自動排次序秒存）
+CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、共用 Google Calendar 及隨手 TO-DO 時間軸清單）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
+{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "todos": [{"due": "YYYY-MM-DD HH:MM", "task": "簡潔事項內容"}], "reply": ""}
 規則：
 1. Maintenance 維修表（嚴格 6 欄）：日期(YYYY-MM-DD) | 維修部門 | 項目 | 位置 | 費用(純數字如 450 或 0) | 維修人（必填：維修部門、項目、費用、維修人；位置選填填 ""；免費填 0；日期預設今日）。
 2. Purchasing 採購表（嚴格 6 欄）：日期(YYYY-MM-DD) | 部門 | 項目 | 數量(純數字) | 單價(純數字) | 總金額(純數字)（必填：部門、項目、數量、單價、總金額；數量＋單價/總金額自動互相計算）。
-3. 日程管理（cal_ops）：
-   - 當用戶要求 mark 日曆、請假、預約師傅或安排日程，輸出 cal_add。標題格式建議統一如「放假: Amy」或「維修: 冷氣清洗」。若無指定具體幾點，設 all_day: true（start/end 填 YYYY-MM-DDT00:00:00+08:00）；若有指定時間，設 all_day: false，end 預設為 start 後 1 小時。
-   - 若報告維修同時有預約日期時間，可同時輸出 writes（如有費用資料）與 cal_ops。
-   - 當用戶要求更改某日程嘅日子/時間或取消日程，參考「未來30日現有日程」找出對應 id，輸出 cal_update（改期填新 start/end 與 title；取消設 delete: true）。
-4. 若 intent 為 query，核對歷史紀錄與未來日程，用專業簡潔廣東話回答。"""
+3. 隨手待辦（todos，最重要）：
+   - 凡用戶隨手記低要做的事、提醒或備忘（例如「今日下午要頂更，聽晚要鎖門，今晚要買洗頭水」、「記得交水費」、「聽朝9點開會」），拆分成獨立事項放入 todos（唔好放入 writes 或 cal_ops，除非用戶明確講「mark 日曆 / 放假 / 預約師傅」）。
+   - 根據目前香港時間自動推算精準 due（YYYY-MM-DD HH:MM）：朝早/早上=09:00、中午=12:30、下午/下晝=15:00、傍晚=18:00、今晚/聽晚=20:00、無指定時間預設今日 23:59。
+4. 日程管理（cal_ops）：
+   - 僅當用戶明確要求 mark 日曆、請假、預約師傅或更改/取消現有日曆活動時輸出 cal_add 或 cal_update。
+5. 若 intent 為 query，核對歷史紀錄、現有 TO-DO 清單與未來日程，用專業簡潔廣東話回答。"""
+
+def format_todo_list_txt(todos, cur_ts):
+    if not todos:
+        return "📌 目前所有 TO-DO 已全部完成！🎉"
+    lines = ["📌 最新 TO-DO 待辦順序（按時間排列）："]
+    for i, t in enumerate(todos, 1):
+        flag = " ⚠️已過期" if t["due"] < cur_ts else ""
+        lines.append(f"{i}. [{t['due']}] {t['task']}{flag}")
+    lines.append("\n（按頂部「📌 TO-DO」掣即可隨時手動打勾完成）")
+    return "\n".join(lines)
 
 def process_message(user_id, text, img_b64_list=None, mode="chat"):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
@@ -369,9 +427,20 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 
-    prompt = f"香港時間：{ts_full} ({hk_now.strftime('%A')})\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n未來30日現有日程：{json.dumps(history.get('Calendar', []), ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(search_history_records(history, text), ensure_ascii=False)}\n過去365日完整明細：{json.dumps(get_all_history_trimmed(history, cur_date), ensure_ascii=False)}\n最近對話上下文：\n{get_recent_ops_chat(history.get('ops_logs', []))}\n待確認上文：{json.dumps(PENDING_ACTIONS.get(user_id), ensure_ascii=False)}\n用戶輸入：{text}"
+    cur_todos = get_sorted_todos(history.get("TO-DO", []))
+    prompt = f"香港時間：{ts_full} ({hk_now.strftime('%A')})\n現有未完成 TO-DO：{json.dumps(cur_todos, ensure_ascii=False)}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n未來30日現有日程：{json.dumps(history.get('Calendar', []), ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(search_history_records(history, text), ensure_ascii=False)}\n過去365日完整明細：{json.dumps(get_all_history_trimmed(history, cur_date), ensure_ascii=False)}\n最近對話上下文：\n{get_recent_ops_chat(history.get('ops_logs', []))}\n待確認上文：{json.dumps(PENDING_ACTIONS.get(user_id), ensure_ascii=False)}\n用戶輸入：{text}"
     res = call_ai(prompt, CF_PROMPT, img_b64_list, as_json=True)
-    writes, cal_ops = res.get("writes") or [], res.get("cal_ops") or []
+    writes, cal_ops, new_todos = res.get("writes") or [], res.get("cal_ops") or [], res.get("todos") or []
+
+    if new_todos:
+        rows_to_add = [[t.get("due", ts_full), t.get("task", ""), "todo", ts_full] for t in new_todos if t.get("task")]
+        if write_rows("TO-DO", rows_to_add):
+            latest_todos = get_sorted_todos()
+            rep = f"✅ 已記低 {len(rows_to_add)} 項並按時間排好次序：\n\n" + format_todo_list_txt(latest_todos, ts_full)
+        else:
+            rep = "⚠️ 寫入 TO-DO 分頁失敗，請檢查 Google Sheets 是否已建立名為「TO-DO」的分頁。"
+        push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
+        return rep
 
     if res.get("intent") == "query":
         rep = res.get("reply") or "收到。"
@@ -395,11 +464,9 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 
-
-
-# === [PART 5/6] START ===
-# 功能：前端自適應深色網頁（固定app-shell闊度、本地最後10條對話記憶、點擊氣泡靜音複製、頂列統計/日程、底列操作列）
-HTML_CF = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+# === [PART 5A/6] START ===
+# 功能：前端自適應深色網頁結構與CSS（固定app-shell闊度、頂列TO-DO/本月統計/日程、底列操作列與TO-DO彈窗骨架）
+HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
 *{box-sizing:border-box}
@@ -417,8 +484,20 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .inp{flex-shrink:0;width:100%;display:flex;gap:8px;padding:4px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
 input[type=text]{flex:1;min-width:0;height:40px;padding:0 14px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
 button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 18px;border-radius:999px;font-weight:600;cursor:pointer}
+.modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:16px}
+.modal{width:100%;max-width:480px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+.modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
+.modal-bd{padding:12px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.td-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px 12px;display:flex;align-items:flex-start;gap:10px;cursor:pointer}
+.td-chk{font-size:19px;line-height:1.2;flex-shrink:0}
+.td-txt{flex:1;min-width:0}
+.td-title{font-size:15px;font-weight:600;color:#f8fafc;word-break:break-word}
+.td-due{font-size:12px;color:#fbbf24;margin-top:3px}
+.td-due.late{color:#f87171}
+.td-item.done{opacity:.45;text-decoration:line-through}
 </style></head><body><div class="app-shell">
 <div class="top-bar">
+  <button class="chip ok" onclick="openTodoModal()">📌 TO-DO</button>
   <button class="chip ok" onclick="quick('本月統計')">📊 本月統計</button>
   <button class="chip ok" onclick="quick('日程')">📅 日程</button>
 </div>
@@ -431,11 +510,25 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
   <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
 </div>
 <div class="inp">
-  <input type="text" id="txt" placeholder="輸入維修、採購、日程或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
+  <input type="text" id="txt" placeholder="隨手記待辦、維修、採購或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
   <button class="send" onclick="sendMsg('chat')">發送</button>
 </div>
 </div>
-<script>
+<div class="modal-bg" id="todoModal" onclick="if(event.target===this)closeTodoModal()">
+  <div class="modal">
+    <div class="modal-hd"><span>📌 TO-DO 待辦清單（按時間排序）</span><button class="ico-btn" style="height:28px;padding:0 10px;font-size:13px" onclick="closeTodoModal()">✕</button></div>
+    <div class="modal-bd" id="todoList">⏳ 載入中...</div>
+  </div>
+</div>
+"""
+# === [PART 5A/6] END ===
+
+
+
+
+# === [PART 5B/6] START ===
+# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡靜音複製與TO-DO彈窗手動打勾邏輯）
+HTML_JS_1 = """<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
 let savedMsgs = [];
@@ -457,6 +550,41 @@ function addMsg(t,cls,tmStr){
   d.onclick=()=>{let sel=window.getSelection?window.getSelection().toString():"";if(sel)return;copySilent(body.innerText,()=>{s.innerText="✅ 已複製";s.style.opacity="1";setTimeout(()=>{s.innerText=origT;s.style.opacity=".65";},1200);});};
   d.appendChild(body);d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return body;
 }
+function closeTodoModal(){document.getElementById("todoModal").style.display="none";}
+async function openTodoModal(){
+  let m=document.getElementById("todoModal"),box=document.getElementById("todoList");
+  m.style.display="flex";box.innerHTML="⏳ 正在載入 TO-DO 清單...";
+  try{
+    let r=await fetch("/api/cf_todos?pin="+encodeURIComponent(pin||""));
+    let d=await r.json();
+    let list=d.todos||[],curTs=d.now||"";
+    if(!list.length){box.innerHTML="<div style='text-align:center;padding:20px;color:#94a3b8'>🎉 目前所有 TO-DO 已全部完成！</div>";return;}
+    box.innerHTML="";
+    list.forEach(it=>{
+      let row=document.createElement("div");row.className="td-item";
+      let late=curTs&&it.due<curTs;
+      row.innerHTML="<div class='td-chk'>⬜</div><div class='td-txt'><div class='td-title'></div><div class='td-due"+(late?" late":"")+"'>⏰ "+it.due+(late?"（⚠️ 已過期）":"")+"</div></div>";
+      row.querySelector(".td-title").innerText=it.task;
+      row.onclick=async()=>{
+        if(row.classList.contains("done"))return;
+        row.classList.add("done");row.querySelector(".td-chk").innerText="✅";
+        await fetch("/api/cf_todo_done",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,row_index:it.row_index,due:it.due,task:it.task,created:it.created})});
+      };
+      box.appendChild(row);
+    });
+  }catch(e){box.innerHTML="⚠️ 載入失敗："+e.message;}
+}
+"""
+# === [PART 5B/6] END ===
+
+
+
+
+
+
+# === [PART 5C/6] START ===
+# 功能：前端JS引擎（B段：圖片壓縮、發送請求與跳秒計時，並拼合完整HTML_CF）
+HTML_JS_2 = """
 function quick(t){document.getElementById("txt").value=t;sendMsg("chat");}
 function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額：";inp.focus();}
 function compressImg(file){return new Promise(res=>{let fr=new FileReader();fr.onload=()=>{let img=new Image();img.onload=()=>{let w=img.width,h=img.height,max=1280;if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}let cv=document.createElement("canvas");cv.width=w;cv.height=h;cv.getContext("2d").drawImage(img,0,0,w,h);res({mime:"image/jpeg",data:cv.toDataURL("image/jpeg",0.75).split(",").pop()});};img.src=fr.result;};fr.readAsDataURL(file);});}
@@ -481,16 +609,16 @@ addMsg("🏢 Ops 已就緒","b");
 savedMsgs.slice(-10).forEach(m=>addMsg(m.text,m.role,m.tm));
 checkAuth();
 </script></body></html>"""
-# === [PART 5/6] END ===
 
-
+HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
+# === [PART 5C/6] END ===
 
 
 
 
 
 # === [PART 6/6] START ===
-# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由與伺服器啟動入口
+# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含TO-DO讀取與打勾更新）與伺服器啟動入口
 def build_ops_png():
     import zlib, struct
     w, h = 192, 192
@@ -542,6 +670,21 @@ def index():
 @app.route("/api/cf_dash")
 def api_cf_dash():
     if not check_pin(request.args.get("pin")): return jsonify({"error": "Unauthorized"}), 401
+    return jsonify({"ok": True})
+
+@app.route("/api/cf_todos")
+def api_cf_todos():
+    if not check_pin(request.args.get("pin")): return jsonify({"error": "Unauthorized"}), 401
+    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
+    return jsonify({"todos": get_sorted_todos(), "now": hk_now.strftime("%Y-%m-%d %H:%M")})
+
+@app.route("/api/cf_todo_done", methods=["POST"])
+def api_cf_todo_done():
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
+    row_idx = int(data.get("row_index", 0))
+    if row_idx > 0:
+        update_sheet_row("TO-DO", row_idx, [data.get("due", ""), data.get("task", ""), "done", data.get("created", "")])
     return jsonify({"ok": True})
 
 @app.route("/api/cf_chat", methods=["POST"])
