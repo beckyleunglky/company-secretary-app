@@ -61,9 +61,8 @@
 
 
 
-
 # === [PART 1/6] START ===
-# 功能：開端設定、GAS 試算表（含TO-DO雙向勾選與按時間排序）與共用 Google Calendar 讀寫引擎及 ops_logs 記憶
+# 功能：開端設定、GAS 試算表（含TO-DO雙向勾選、徹底過濾標題列與上限30條排序）與共用 Google Calendar 讀寫引擎
 import os, re, json, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -153,19 +152,18 @@ def get_sorted_todos(todo_rows=None):
     active, done_list = [], []
     for idx, r in enumerate(todo_rows or [], start=1):
         if not isinstance(r, list) or len(r) < 2: continue
-        if idx == 1 and str(col(r, 0)).strip() in ("執行時間", "時間", "time"): continue
+        c0, task_txt = str(col(r, 0)).strip(), str(col(r, 1)).strip()
+        if c0.startswith("執行時間") or task_txt.startswith("事項內容") or not task_txt: continue
         status = str(col(r, 2)).strip().lower() or "todo"
-        dt_s = norm_dt_str(col(r, 0))
-        task_txt = str(col(r, 1)).strip()
+        dt_s = norm_dt_str(c0)
         created_s = str(col(r, 3)).strip()
-        if not task_txt: continue
         item = {"row_index": idx, "due": dt_s, "task": task_txt, "status": status, "created": created_s}
         if status == "done":
             done_list.append(item)
         else:
             active.append(item)
     active.sort(key=lambda x: x["due"])
-    return active + done_list[-8:]
+    return (active + done_list[-6:])[:30]
 
 def exec_cal_action(payload):
     with WRITE_LOCK:
@@ -191,6 +189,8 @@ def get_recent_ops_chat(logs_rows):
         if len(valid) >= 12: break
     return "\n".join(reversed(valid))
 # === [PART 1/6] END ===
+
+
 
 
 
@@ -537,7 +537,7 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 
 
 # === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡複製、TO-DO兩位數補零垂直對齊與雙向Tick/Untick切換）
+# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡複製、TO-DO動態今日日期標題與雙向Tick/Untick切換）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
@@ -588,7 +588,9 @@ function renderTodoItems(list){
   });
 }
 async function openTodoModal(){
-  let m=document.getElementById("todoModal"),box=document.getElementById("todoList");
+  let m=document.getElementById("todoModal"),box=document.getElementById("todoList"),hd=m.querySelector(".modal-hd span");
+  let now=new Date();
+  if(hd) hd.innerText="📌 To-Do "+now.getFullYear()+"-"+(now.getMonth()+1)+"-"+now.getDate();
   m.style.display="flex";box.innerHTML="⏳ 載入中...";
   try{
     let r=await fetch("/api/cf_todos?pin="+encodeURIComponent(pin||""));
@@ -612,6 +614,7 @@ async function addTodoInModal(){
 }
 """
 # === [PART 5B/6] END ===
+
 
 
 
