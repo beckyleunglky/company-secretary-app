@@ -8,13 +8,14 @@
 #    （如 PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）與一行中文功能備註；
 #    修改任何分段必須輸出 100% 完整逐行版。
 # 2. 全檔模組架構（PART 1/6 至 PART 6/6，第 5 段依功能細分為 5A/5B/5C）：
-#    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 讀寫更新）與共用 Google Calendar 讀寫引擎及 ops_logs 記憶。
+#    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 雙向勾選、標題過濾與上限 30 條排序）與共用日曆讀寫。
 #    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
 #    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
-#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + 日曆新增/改期/刪除 + 隨手 TO-DO 自動排次序秒存）。
-#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、頂列 TO-DO 互動打勾彈窗/本月統計/日程、
-#                       本地最後 10 條對話記憶、點擊氣泡靜音複製、底列操作列與跳秒計時）。
-#    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask API 路由（含 /api/cf_todos 與 /api/cf_todo_done）與啟動入口。
+#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + 日曆新增/改期/刪除預覽）與直出攔截引擎。
+#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、頂列本月統計/日程/TO-DO、彈窗內建 To do...
+#                       垂直對齊打勾清單、本地最後 10 條對話記憶、點擊氣泡複製與跳秒計時）。
+#    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask 路由（含 /api/cf_todos、/api/cf_todo_add、
+#                       /api/cf_todo_toggle）與伺服器啟動入口。
 #
 # 二、AI 模型與效能紀律
 # ------------------------------------------------------------------------------
@@ -27,11 +28,13 @@
 # ------------------------------------------------------------------------------
 # 1. Maintenance（嚴格 6 欄）：[日期(YYYY-MM-DD), 維修部門, 項目, 位置(選填), 費用(純數字), 維修人]
 # 2. Purchasing（嚴格 6 欄） ：[日期(YYYY-MM-DD), 部門, 項目, 數量(純數字), 單價(純數字), 總金額(純數字)]
-# 3. TO-DO（嚴格 4 欄）      ：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
-#    - 隨手輸入自然語言（如「今日下午要頂更，聽晚要鎖門，今晚要買洗頭水」），AI 自動拆解並換算精準時間
-#      （朝早09:00、中午12:30、下午15:00、傍晚18:00、今晚/聽晚20:00、無指定時間23:59），無需確認直接秒存，
-#      並按時間先後順序排列回覆。
-#    - 頂部「📌 TO-DO」掣打開互動待辦面板，按時間由近到遠排序（過期標註 ⚠️ 已過期），輕點方格手動打勾即更新為 done。
+# 3. TO-DO（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
+#    - 欄位：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
+#    - 統一顯示格式：AI 自動換算日期與星期，並統一格式化為兩位數日期「XX號 星期幾 事項」
+#      （如「02號 星期三 食飯」、「10號 星期四 印Menu」），前端以固定 96px 等寬欄位垂直對齊。
+#    - 上限與過濾：自動過濾標題列，未完成項目按時間由近到遠排序，連同近期已完成項目上限最多顯示 30 條。
+#    - 互動操作：頂列第三位「📌 TO-DO」打開彈窗，內建極簡「To do...」輸入框與「➕ 新增」掣；
+#      每項支援雙向點擊切換 Tick（⬜ → ✅ done）與 Untick（✅ → ⬜ todo）。
 # 4. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
 # 5. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
 #    （無誤入主日曆 Fallback），支援自然語言新增、更改日期時間、取消日程；「📅 日程」按鈕直出未來 7 日
@@ -41,7 +44,7 @@
 # 7. 前端 UI/UX 與互動體驗   ：
 #    - 固定 .app-shell（100dvh 貼齊手機螢幕，平板/桌面居中 960px 邊框），統一焦糖琥珀色（#9a5b13）與
 #      深色主題欄（#1e293b），簡化開場白「🏢 Ops 已就緒」。
-#    - 頂部查詢列：📌 TO-DO、📊 本月統計、📅 日程（三等分滿版）。
+#    - 頂部查詢列：📊 本月統計、📅 日程、📌 TO-DO（三等分滿版）。
 #    - 底部操作列（緊貼輸入框上方）：📷（上傳單據相片）、🔧 維修、🛒 採購、✅ 確認、🗑️ 取消。
 #    - 最底純文字輸入列：輸入框與發送掣，保留最大打字空間（支援直接拍單據/報價單解析入表）。
 #    - 本地記憶與氣泡複製：透過 localStorage["cf_recent_msgs"] 本地記憶並還原最近 10 條對話氣泡防重複輸入；
@@ -53,7 +56,6 @@
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
 # ==============================================================================
-
 
 
 
@@ -467,8 +469,9 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 
+
 # === [PART 5A/6] START ===
-# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/TO-DO順序、TO-DO彈窗極簡輸入框與純文字打勾清單）
+# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/TO-DO順序、TO-DO彈窗極簡輸入框與垂直對齊打勾清單）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
@@ -492,8 +495,9 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 .modal-hd{padding:12px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
 .td-add-box{padding:10px 14px;border-bottom:1px solid #334155;display:flex;gap:8px;background:#0f172a}
 .modal-bd{padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
-.td-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:11px 12px;display:flex;align-items:center;gap:10px;cursor:pointer}
+.td-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:11px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;font-variant-numeric:tabular-nums}
 .td-chk{font-size:19px;line-height:1;flex-shrink:0}
+.td-prefix{width:96px;flex-shrink:0;font-size:15px;font-weight:600;color:#fbbf24;white-space:nowrap}
 .td-title{flex:1;min-width:0;font-size:15px;font-weight:600;color:#f8fafc;word-break:break-word}
 .td-item.done{opacity:.45;text-decoration:line-through}
 </style></head><body><div class="app-shell">
@@ -532,9 +536,8 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 
 
 
-
 # === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡複製、TO-DO彈窗內直接新增與雙向Tick/Untick切換）
+# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡複製、TO-DO兩位數補零垂直對齊與雙向Tick/Untick切換）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
@@ -558,6 +561,12 @@ function addMsg(t,cls,tmStr){
   d.appendChild(body);d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return body;
 }
 function closeTodoModal(){document.getElementById("todoModal").style.display="none";}
+function splitTodoDisplay(raw){
+  let s=String(raw||"").trim().replace(/^(\d)號/, "0$1號");
+  let m=s.match(/^(\d{2}號\s*星期[一二三四五六日天])\s*(.*)$/);
+  if(m) return {prefix: m[1].replace(/\s+/g, " "), title: m[2] || ""};
+  return {prefix: "", title: s};
+}
 function renderTodoItems(list){
   let box=document.getElementById("todoList");
   if(!list.length){box.innerHTML="<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>";return;}
@@ -565,8 +574,10 @@ function renderTodoItems(list){
   list.forEach(it=>{
     let isDone=it.status==="done";
     let row=document.createElement("div");row.className="td-item"+(isDone?" done":"");
-    row.innerHTML="<div class='td-chk'>"+(isDone?"✅":"⬜")+"</div><div class='td-title'></div>";
-    row.querySelector(".td-title").innerText=it.task;
+    let parts=splitTodoDisplay(it.task);
+    row.innerHTML="<div class='td-chk'>"+(isDone?"✅":"⬜")+"</div>"+(parts.prefix?"<div class='td-prefix'></div>":"")+"<div class='td-title'></div>";
+    if(parts.prefix) row.querySelector(".td-prefix").innerText=parts.prefix;
+    row.querySelector(".td-title").innerText=parts.title;
     row.onclick=async()=>{
       isDone=!isDone;
       row.classList.toggle("done",isDone);
@@ -639,9 +650,8 @@ HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 # === [PART 5C/6] END ===
 
 
-
 # === [PART 6/6] START ===
-# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含TO-DO讀取、新增與雙向Tick/Untick）與伺服器啟動入口
+# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含TO-DO兩位數補零「02號 星期三 事項」與雙向勾選）
 def build_ops_png():
     import zlib, struct
     w, h = 192, 192
@@ -708,7 +718,7 @@ def api_cf_todo_add():
     if not txt: return jsonify({"error": "請輸入待辦事項"}), 400
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
-    sys_p = '你係短期7日隨手待辦拆解助手。將用戶輸入拆成獨立事項，輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM","task":"保留原本星期與時間字眼的事項如：星期三 買 Watson\'s 護髮素"}]}。規則：task 必須保留用戶寫的星期/日子/時段（如「星期三 買 Watson\'s 護髮素」、「聽晚 鎖門」），方便直接顯示；due 則根據目前香港時間推算最近7日內的精準排序時間（朝早09:00、中午12:30、下午15:00、傍晚18:00、晚/今晚20:00、無指定時間23:59）。'
+    sys_p = '你係短期7日隨手待辦拆解助手。將用戶輸入拆成獨立事項，輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM","task":"02號 星期三 事項內容"}]}。規則：task 必須統一格式化為兩位數日期「XX號 星期幾 事項」（1至9號必須補0如 02號 星期三 食飯、06號 星期日 搵阿慧、10號 星期四 印Menu）；due 則為對應精準排序時間（朝早09:00、中午12:30、下午15:00、傍晚18:00、晚/今晚20:00、無指定時間23:59）。'
     try:
         res = call_ai(f"目前香港時間：{ts_full} ({hk_now.strftime('%A')})\n用戶輸入：{txt}", sys_p, None, as_json=True)
         items = res.get("todos") or [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": txt}]
@@ -743,5 +753,4 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 6/6] END ===
-
 
