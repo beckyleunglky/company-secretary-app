@@ -537,11 +537,8 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 
 
 
-
-
-
 # === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡複製、TO-DO動態今日日期標題與雙向Tick/Untick切換）
+# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡複製、TO-DO今日暖焦糖高亮與雙向Tick/Untick切換）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
@@ -556,6 +553,8 @@ function copySilent(txt, onDone){
 }
 async function checkAuth(){try{let r=await fetch("/api/cf_dash?pin="+encodeURIComponent(pin||""));if(r.status===401){localStorage.removeItem("cf_pin");alert("PIN 錯誤");location.reload();}}catch(e){}}
 function nowHM(){let d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");}
+function getTodayPrefix(){let d=new Date();return String(d.getDate()).padStart(2,"0")+"號";}
+function getTodayYMD(){let d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
 function addMsg(t,cls,tmStr){
   let d=document.createElement("div");d.className="msg "+cls;d.title="輕點複製內容";
   let body=document.createElement("div");body.innerText=t;
@@ -575,16 +574,20 @@ function renderTodoItems(list){
   let box=document.getElementById("todoList");
   if(!list.length){box.innerHTML="<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>";return;}
   box.innerHTML="";
+  let tdPref=getTodayPrefix(),tdYmd=getTodayYMD();
   list.forEach(it=>{
     let isDone=it.status==="done";
-    let row=document.createElement("div");row.className="td-item"+(isDone?" done":"");
     let parts=splitTodoDisplay(it.task);
+    let isToday=(parts.prefix&&parts.prefix.startsWith(tdPref))||(String(it.due||"").startsWith(tdYmd));
+    let row=document.createElement("div");
+    row.className="td-item"+(isToday&&!isDone?" today":"")+(isDone?" done":"");
     row.innerHTML="<div class='td-chk'>"+(isDone?"✅":"⬜")+"</div>"+(parts.prefix?"<div class='td-prefix'></div>":"")+"<div class='td-title'></div>";
     if(parts.prefix) row.querySelector(".td-prefix").innerText=parts.prefix;
     row.querySelector(".td-title").innerText=parts.title;
     row.onclick=async()=>{
       isDone=!isDone;
       row.classList.toggle("done",isDone);
+      row.classList.toggle("today",isToday&&!isDone);
       row.querySelector(".td-chk").innerText=isDone?"✅":"⬜";
       await fetch("/api/cf_todo_toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,row_index:it.row_index,due:it.due,task:it.task,status:isDone?"done":"todo",created:it.created})});
     };
@@ -618,6 +621,8 @@ async function addTodoInModal(){
 }
 """
 # === [PART 5B/6] END ===
+
+
 
 
 
