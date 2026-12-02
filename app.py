@@ -469,9 +469,8 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 
-
 # === [PART 5A/6] START ===
-# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/TO-DO順序、TO-DO彈窗極簡輸入框與垂直對齊打勾清單）
+# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/TO-DO順序、TO-DO彈窗極簡輸入框、今日暖焦糖高亮與垂直對齊清單）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
@@ -496,8 +495,10 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 .td-add-box{padding:10px 14px;border-bottom:1px solid #334155;display:flex;gap:8px;background:#0f172a}
 .modal-bd{padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 .td-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:11px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;font-variant-numeric:tabular-nums}
+.td-item.today{background:#2a1808;border-color:#d97706}
 .td-chk{font-size:19px;line-height:1;flex-shrink:0}
 .td-prefix{width:96px;flex-shrink:0;font-size:15px;font-weight:600;color:#fbbf24;white-space:nowrap}
+.td-item.today .td-prefix{color:#fde68a}
 .td-title{flex:1;min-width:0;font-size:15px;font-weight:600;color:#f8fafc;word-break:break-word}
 .td-item.done{opacity:.45;text-decoration:line-through}
 </style></head><body><div class="app-shell">
@@ -531,6 +532,9 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 </div>
 """
 # === [PART 5A/6] END ===
+
+
+
 
 
 
