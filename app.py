@@ -465,7 +465,7 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 # === [PART 5A/6] START ===
-# 功能：前端自適應深色網頁結構與CSS（固定app-shell闊度、頂列TO-DO/本月統計/日程、底列操作列與TO-DO彈窗骨架）
+# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/TO-DO順序、TO-DO彈窗內建輸入框與打勾清單）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
@@ -480,14 +480,15 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:7px 10px 4px;background:#1e293b;border-top:1px solid #334155;align-items:center}
 .chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:none;padding:0 6px;border-radius:999px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
 .chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
-.ico-btn{height:34px;padding:0 12px;font-size:17px;cursor:pointer;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:999px}
+.ico-btn{height:34px;padding:0 12px;font-size:17px;cursor:pointer;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:999px;color:#fff}
 .inp{flex-shrink:0;width:100%;display:flex;gap:8px;padding:4px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
 input[type=text]{flex:1;min-width:0;height:40px;padding:0 14px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
 button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 18px;border-radius:999px;font-weight:600;cursor:pointer}
 .modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:16px}
-.modal{width:100%;max-width:480px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
-.modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
-.modal-bd{padding:12px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.modal{width:100%;max-width:480px;max-height:84dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+.modal-hd{padding:12px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
+.td-add-box{padding:10px 14px;border-bottom:1px solid #334155;display:flex;gap:8px;background:#0f172a}
+.modal-bd{padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 .td-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px 12px;display:flex;align-items:flex-start;gap:10px;cursor:pointer}
 .td-chk{font-size:19px;line-height:1.2;flex-shrink:0}
 .td-txt{flex:1;min-width:0}
@@ -497,9 +498,9 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 .td-item.done{opacity:.45;text-decoration:line-through}
 </style></head><body><div class="app-shell">
 <div class="top-bar">
-  <button class="chip ok" onclick="openTodoModal()">📌 TO-DO</button>
   <button class="chip ok" onclick="quick('本月統計')">📊 本月統計</button>
   <button class="chip ok" onclick="quick('日程')">📅 日程</button>
+  <button class="chip ok" onclick="openTodoModal()">📌 TO-DO</button>
 </div>
 <div id="chat"></div>
 <div class="bar">
@@ -510,13 +511,17 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
   <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
 </div>
 <div class="inp">
-  <input type="text" id="txt" placeholder="隨手記待辦、維修、採購或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
+  <input type="text" id="txt" placeholder="輸入維修、採購、日程或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
   <button class="send" onclick="sendMsg('chat')">發送</button>
 </div>
 </div>
 <div class="modal-bg" id="todoModal" onclick="if(event.target===this)closeTodoModal()">
   <div class="modal">
     <div class="modal-hd"><span>📌 TO-DO 待辦清單（按時間排序）</span><button class="ico-btn" style="height:28px;padding:0 10px;font-size:13px" onclick="closeTodoModal()">✕</button></div>
+    <div class="td-add-box">
+      <input type="text" id="tdInp" placeholder="如：今日下午頂更，今晚買洗頭水..." onkeydown="if(event.key==='Enter')addTodoInModal()">
+      <button class="send" id="tdAddBtn" onclick="addTodoInModal()">➕ 新增</button>
+    </div>
     <div class="modal-bd" id="todoList">⏳ 載入中...</div>
   </div>
 </div>
@@ -526,8 +531,11 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 
 
 
+
+
+
 # === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡靜音複製與TO-DO彈窗手動打勾邏輯）
+# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡複製、TO-DO彈窗內直接新增與手動打勾邏輯）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
@@ -551,31 +559,49 @@ function addMsg(t,cls,tmStr){
   d.appendChild(body);d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return body;
 }
 function closeTodoModal(){document.getElementById("todoModal").style.display="none";}
+function renderTodoItems(list, curTs){
+  let box=document.getElementById("todoList");
+  if(!list.length){box.innerHTML="<div style='text-align:center;padding:20px;color:#94a3b8'>🎉 目前所有 TO-DO 已全部完成！</div>";return;}
+  box.innerHTML="";
+  list.forEach(it=>{
+    let row=document.createElement("div");row.className="td-item";
+    let late=curTs&&it.due<curTs;
+    row.innerHTML="<div class='td-chk'>⬜</div><div class='td-txt'><div class='td-title'></div><div class='td-due"+(late?" late":"")+"'>⏰ "+it.due+(late?"（⚠️ 已過期）":"")+"</div></div>";
+    row.querySelector(".td-title").innerText=it.task;
+    row.onclick=async()=>{
+      if(row.classList.contains("done"))return;
+      row.classList.add("done");row.querySelector(".td-chk").innerText="✅";
+      await fetch("/api/cf_todo_done",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,row_index:it.row_index,due:it.due,task:it.task,created:it.created})});
+    };
+    box.appendChild(row);
+  });
+}
 async function openTodoModal(){
   let m=document.getElementById("todoModal"),box=document.getElementById("todoList");
   m.style.display="flex";box.innerHTML="⏳ 正在載入 TO-DO 清單...";
   try{
     let r=await fetch("/api/cf_todos?pin="+encodeURIComponent(pin||""));
     let d=await r.json();
-    let list=d.todos||[],curTs=d.now||"";
-    if(!list.length){box.innerHTML="<div style='text-align:center;padding:20px;color:#94a3b8'>🎉 目前所有 TO-DO 已全部完成！</div>";return;}
-    box.innerHTML="";
-    list.forEach(it=>{
-      let row=document.createElement("div");row.className="td-item";
-      let late=curTs&&it.due<curTs;
-      row.innerHTML="<div class='td-chk'>⬜</div><div class='td-txt'><div class='td-title'></div><div class='td-due"+(late?" late":"")+"'>⏰ "+it.due+(late?"（⚠️ 已過期）":"")+"</div></div>";
-      row.querySelector(".td-title").innerText=it.task;
-      row.onclick=async()=>{
-        if(row.classList.contains("done"))return;
-        row.classList.add("done");row.querySelector(".td-chk").innerText="✅";
-        await fetch("/api/cf_todo_done",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,row_index:it.row_index,due:it.due,task:it.task,created:it.created})});
-      };
-      box.appendChild(row);
-    });
+    renderTodoItems(d.todos||[],d.now||"");
   }catch(e){box.innerHTML="⚠️ 載入失敗："+e.message;}
+}
+async function addTodoInModal(){
+  let inp=document.getElementById("tdInp"),btn=document.getElementById("tdAddBtn"),val=inp.value.trim();
+  if(!val||btn.disabled)return;
+  btn.disabled=true;let sec=0;btn.innerText="⏳ 0s";
+  let iv=setInterval(()=>{sec++;btn.innerText="⏳ "+sec+"s";},1000);
+  try{
+    let r=await fetch("/api/cf_todo_add",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val})});
+    let d=await r.json();
+    clearInterval(iv);btn.disabled=false;btn.innerText="➕ 新增";
+    if(!r.ok||d.error)throw new Error(d.error||"新增失敗");
+    inp.value="";
+    renderTodoItems(d.todos||[],d.now||"");
+  }catch(e){clearInterval(iv);btn.disabled=false;btn.innerText="➕ 新增";alert("⚠️ "+e.message);}
 }
 """
 # === [PART 5B/6] END ===
+
 
 
 
@@ -618,7 +644,7 @@ HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 
 
 # === [PART 6/6] START ===
-# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含TO-DO讀取與打勾更新）與伺服器啟動入口
+# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含TO-DO讀取、新增與打勾更新）與伺服器啟動入口
 def build_ops_png():
     import zlib, struct
     w, h = 192, 192
@@ -678,6 +704,25 @@ def api_cf_todos():
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     return jsonify({"todos": get_sorted_todos(), "now": hk_now.strftime("%Y-%m-%d %H:%M")})
 
+@app.route("/api/cf_todo_add", methods=["POST"])
+def api_cf_todo_add():
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
+    txt = str(data.get("text", "")).strip()
+    if not txt: return jsonify({"error": "請輸入待辦事項"}), 400
+    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
+    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
+    sys_p = '你係隨手待辦時間拆解助手。將用戶輸入拆成獨立任務，輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM","task":"簡潔事項"}]}。規則：朝早/早上=09:00、中午=12:30、下午/下晝=15:00、傍晚=18:00、今晚/聽晚=20:00、無指定時間預設今日 23:59。'
+    try:
+        res = call_ai(f"目前香港時間：{ts_full} ({hk_now.strftime('%A')})\n用戶輸入：{txt}", sys_p, None, as_json=True)
+        items = res.get("todos") or [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": txt}]
+        rows = [[it.get("due", ts_full), it.get("task", txt), "todo", ts_full] for it in items if it.get("task")]
+        if not write_rows("TO-DO", rows):
+            return jsonify({"error": "寫入 TO-DO 分頁失敗，請確認試算表已有 TO-DO 分頁"}), 500
+        return jsonify({"todos": get_sorted_todos(), "now": ts_full})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 @app.route("/api/cf_todo_done", methods=["POST"])
 def api_cf_todo_done():
     data = request.get_json(silent=True) or {}
@@ -701,13 +746,3 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 6/6] END ===
-
-
-
-
-
-
-
-
-
-
