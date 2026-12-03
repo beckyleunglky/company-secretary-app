@@ -13,7 +13,8 @@
 #                       全半形視覺寬度自動對齊格式化引擎（_disp_width / _pad_right）。
 #    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計（千分位逗號與金額右對齊格式）與未來 7 日日程。
 #    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
-#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆）與直出攔截引擎。
+#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆 + 不/唔/no
+#                       預覽強制即時修改）與直出攔截引擎。
 #    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、氣泡等寬對齊與粗體渲染、頂列本月統計/日程/庫存/
 #                       TO-DO、採購含入庫模板、彈窗動態日期標題、極簡 To do... 輸入框、今日暖焦糖高亮、本地10條記憶）。
 #    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask 路由（含忠實不腦補＋防503保底 TO-DO 新增與永久
@@ -37,7 +38,10 @@
 #      「更新庫存」（直接設定最新盤點總數並計算差額）。
 #    - 頂部「📦 庫存」掣直出最新存貨清單，自動計算全半形寬度補齊空格並以「 | 」垂直對齊：
 #      「2000火發熱線  2條 | 枱13 | 2026年12月3日」。
-# 4. TO-DO（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
+# 4. 預覽即時修改（PENDING_ACTIONS）：
+#    - 在待確認預覽狀態下，凡輸入帶有「不 / 唔 / no / 改 / 刪 / 除 / 走」等字眼的修改指令（如「不用入庫」、
+#      「no inventory」、「唔要日程」），系統自動識別為修改上一張預覽並重新呈現預覽卡片，絕不誤判為查詢。
+# 5. TO-DO（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
 #    - 欄位：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
 #    - 忠實照錄與防 503 保底：嚴格忠實記錄用戶明確寫出的事項，絕不自行腦補延伸未提及的步驟；
 #      若遇 AI 503 高負載或超時，自動降級使用本地香港日曆補齊今日日期與星期秒存，確保零失敗彈窗。
@@ -48,13 +52,13 @@
 #      同一事項（due|task）最後一筆狀態為準，免改 GAS 即可跨重整永久保存；徹底過濾標題列並設上限最多 30 條。
 #    - 互動操作：頂列第四位「📌 TO-DO」打開彈窗（標題動態顯示「📌 To-Do YYYY-M-D」），內建極簡「To do...」
 #      輸入框與「➕ 新增」掣；每項支援雙向點擊切換 Tick（⬜ → ✅ done）與 Untick（✅ → ⬜ todo）。
-# 5. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
-# 6. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
+# 6. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
+# 7. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
 #    （無誤入主日曆 Fallback），支援自然語言新增、更改日期時間、取消日程；「📅 日程」按鈕直出未來 7 日
 #    行程（格式：11 Nov (Mon)，含時間與活動標題）。
-# 7. 本月統計固定格式        ：千分位逗號＋金額右對齊垂直排列，「**維修 :**」與「**採購 :**」粗體顯示：
+# 8. 本月統計固定格式        ：千分位逗號＋金額右對齊垂直排列，「**維修 :**」與「**採購 :**」粗體顯示：
 #    「維修 : $   750 / 採購 : $ 1,584 / --------------- / 合共 : $ 2,334」及各部門明細（水吧 1次 共 $ 500）。
-# 8. 前端 UI/UX 與互動體驗   ：
+# 9. 前端 UI/UX 與互動體驗   ：
 #    - 固定 .app-shell（100dvh 貼齊手機螢幕，平板/桌面居中 960px 邊框），統一焦糖琥珀色（#9a5b13）與
 #      深色主題欄（#1e293b），簡化開場白「🏢 Ops 已就緒」。
 #    - 頂部查詢列：📊 本月統計、📅 日程、📦 庫存、📌 TO-DO（四等分滿版）。
@@ -69,6 +73,9 @@
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
 # ==============================================================================
+
+
+
 
 
 
@@ -495,7 +502,7 @@ def call_ai(prompt_text, sys_prompt, img_b64_list=None, as_json=True):
 
 
 # === [PART 4/6] START ===
-# 功能：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄入庫/出庫/更新庫存 + Google Calendar）與直出攔截引擎
+# 功能：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動 + 日曆 + 不/唔/no預覽強制修改）與直出攔截引擎
 CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、Inventory 庫存與共用 Google Calendar）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "inv_ops": [{"mode": "add 或 sub 或 set", "item": "項目名稱", "qty": 數量純數字, "unit": "單位如條/盒/支/包/個", "loc": "位置(無填則留空字串)"}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "reply": ""}
 規則：
@@ -550,11 +557,15 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         return rep
 
     inv_state = get_inventory_state()
-    prompt = f"香港時間：{ts_full} ({hk_now.strftime('%A')})\n現有庫存狀態：{json.dumps(inv_state, ensure_ascii=False)}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n未來30日現有日程：{json.dumps(history.get('Calendar', []), ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(search_history_records(history, text), ensure_ascii=False)}\n過去365日完整明細：{json.dumps(get_all_history_trimmed(history, cur_date), ensure_ascii=False)}\n最近對話上下文：\n{get_recent_ops_chat(history.get('ops_logs', []))}\n待確認上文：{json.dumps(PENDING_ACTIONS.get(user_id), ensure_ascii=False)}\n用戶輸入：{text}"
+    prev_pending = PENDING_ACTIONS.get(user_id)
+    is_edit_pending = bool(prev_pending) and any(k in clean_cmd for k in ("不", "唔", "no", "改", "刪", "除", "走"))
+    edit_hint = "【強制指令】：用戶正在修改「待確認上文」中的預覽（包含不/唔/no/改/刪），請將 intent 設為 record，直接基於待確認上文刪改對應項目並完整保留其餘項目後輸出純 JSON。\n" if is_edit_pending else ""
+
+    prompt = f"香港時間：{ts_full} ({hk_now.strftime('%A')})\n現有庫存狀態：{json.dumps(inv_state, ensure_ascii=False)}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n未來30日現有日程：{json.dumps(history.get('Calendar', []), ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(search_history_records(history, text), ensure_ascii=False)}\n過去365日完整明細：{json.dumps(get_all_history_trimmed(history, cur_date), ensure_ascii=False)}\n最近對話上下文：\n{get_recent_ops_chat(history.get('ops_logs', []))}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n{edit_hint}用戶輸入：{text}"
     res = call_ai(prompt, CF_PROMPT, img_b64_list, as_json=True)
     writes, inv_ops, cal_ops = res.get("writes") or [], res.get("inv_ops") or [], res.get("cal_ops") or []
 
-    if res.get("intent") == "query":
+    if res.get("intent") == "query" and not is_edit_pending:
         rep = res.get("reply") or "收到。"
     elif res.get("missing"):
         PENDING_ACTIONS[user_id] = {"writes": writes, "inv_ops": inv_ops, "cal_ops": cal_ops}
@@ -580,6 +591,7 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
     push_ops_log("u", text or "[相片]", ts_full); push_ops_log("b", rep, ts_full)
     return rep
 # === [PART 4/6] END ===
+
 
 
 
