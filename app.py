@@ -5,15 +5,16 @@
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 60-80 行必須按功能拆分為多段
-#    （如 PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）與一行中文功能備註；
-#    修改任何分段必須輸出 100% 完整逐行版。
-# 2. 全檔模組架構（PART 1/6 至 PART 6/6，第 5 段依功能細分為 5A/5B/5C）：
+#    （如 PART 1/1B/6、PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）
+#    與一行中文功能備註；修改任何分段必須輸出 100% 完整逐行版。
+# 2. 全檔模組架構（PART 1/6 至 PART 6/6，含插段 1B 及第 5 段 5A/5B/5C）：
 #    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 最新狀態合併、徹底過濾標題列與上限 30 條排序）與共用日曆讀寫。
+#    - PART 1B/6     ：Inventory 6 欄 [日期, 項目, 位置(選填), 數量, 單位, 總數] 結餘計算、入庫/出庫/更新庫存寫入與格式化。
 #    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
 #    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
-#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + 日曆新增/改期/刪除預覽）與直出攔截引擎。
-#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、頂列本月統計/日程/TO-DO、彈窗動態日期標題、
-#                       極簡 To do... 輸入框、今日暖焦糖高亮、垂直對齊打勾清單、本地10條記憶與氣泡複製）。
+#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆）與直出攔截引擎。
+#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、頂列本月統計/日程/庫存/TO-DO、採購含入庫模板、
+#                       彈窗動態日期標題、極簡 To do... 輸入框、今日暖焦糖高亮、垂直對齊打勾清單、本地10條記憶）。
 #    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask 路由（含未來7日精準日曆對照 TO-DO 新增與永久
 #                       Tick/Untick 追加接口）與伺服器啟動入口。
 #
@@ -28,25 +29,31 @@
 # ------------------------------------------------------------------------------
 # 1. Maintenance（嚴格 6 欄）：[日期(YYYY-MM-DD), 維修部門, 項目, 位置(選填), 費用(純數字), 維修人]
 # 2. Purchasing（嚴格 6 欄） ：[日期(YYYY-MM-DD), 部門, 項目, 數量(純數字), 單價(純數字), 總金額(純數字)]
-# 3. TO-DO（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
+#    - 採購模板：「採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：」（位置選填不預佔文字）；
+#      僅當「入庫：」填「入」或明確要求入庫時，同步寫入 Inventory（add 模式累加總數）。
+# 3. Inventory（嚴格 6 欄）  ：[日期(YYYY-MM-DD), 項目, 位置(選填), 數量(變動差額), 單位, 總數]
+#    - 支援三種操作（經預覽確認後寫入）：「入庫」（加上數量）、「出庫」（減去數量，自動沿用單位與位置）、
+#      「更新庫存」（直接設定最新盤點總數並計算差額）。
+#    - 頂部「📦 庫存」掣直出最新存貨清單，格式：「項目 數量單位 位置 最後更新日期」（如「發熱線 2條 13號 2026年12月3日」）。
+# 4. TO-DO（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
 #    - 欄位：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
 #    - 精準日曆對照與視覺高亮：後端直接生成未來 7 日精準日曆對照表（杜絕星期算錯），統一格式化為兩位數日期
 #      「XX號 星期幾 事項」（如「02號 星期三 掉單」、「03號 星期四 通知水吧關冰粒機」），前端以固定 96px
 #      等寬欄位垂直對齊；今日未完成事項套用暖焦糖深棕底（#2a1808）＋琥珀金邊框（#d97706）＋亮奶油金日期高亮。
 #    - 永久狀態保存（Append-Only 合併）：每次 Tick / Untick 透過 action: "append" 追加最新狀態列，讀取時以
 #      同一事項（due|task）最後一筆狀態為準，免改 GAS 即可跨重整永久保存；徹底過濾標題列並設上限最多 30 條。
-#    - 互動操作：頂列第三位「📌 TO-DO」打開彈窗（標題動態顯示「📌 To-Do YYYY-M-D」），內建極簡「To do...」
+#    - 互動操作：頂列第四位「📌 TO-DO」打開彈窗（標題動態顯示「📌 To-Do YYYY-M-D」），內建極簡「To do...」
 #      輸入框與「➕ 新增」掣；每項支援雙向點擊切換 Tick（⬜ → ✅ done）與 Untick（✅ → ⬜ todo）。
-# 4. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
-# 5. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
+# 5. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
+# 6. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
 #    （無誤入主日曆 Fallback），支援自然語言新增、更改日期時間、取消日程；「📅 日程」按鈕直出未來 7 日
 #    行程（格式：11 Nov (Mon)，含時間與活動標題）。
-# 6. 本月統計固定格式        ：由後端直出「維修:$金額 / 採購:$金額 / 合共:$金額」及各部門明細
+# 7. 本月統計固定格式        ：由後端直出「維修:$金額 / 採購:$金額 / 合共:$金額」及各部門明細
 #    （維修：部門, 次數, $金額；採購：部門, $金額）。
-# 7. 前端 UI/UX 與互動體驗   ：
+# 8. 前端 UI/UX 與互動體驗   ：
 #    - 固定 .app-shell（100dvh 貼齊手機螢幕，平板/桌面居中 960px 邊框），統一焦糖琥珀色（#9a5b13）與
 #      深色主題欄（#1e293b），簡化開場白「🏢 Ops 已就緒」。
-#    - 頂部查詢列：📊 本月統計、📅 日程、📌 TO-DO（三等分滿版）。
+#    - 頂部查詢列：📊 本月統計、📅 日程、📦 庫存、📌 TO-DO（四等分滿版）。
 #    - 底部操作列（緊貼輸入框上方）：📷（上傳單據相片）、🔧 維修、🛒 採購、✅ 確認、🗑️ 取消。
 #    - 最底純文字輸入列：輸入框與發送掣，保留最大打字空間（支援直接拍單據/報價單解析入表）。
 #    - 本地記憶與氣泡複製：透過 localStorage["cf_recent_msgs"] 本地記憶並還原最近 10 條對話氣泡防重複輸入；
@@ -58,6 +65,7 @@
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
 # ==============================================================================
+
 
 
 
@@ -183,6 +191,88 @@ def get_recent_ops_chat(logs_rows):
 
 
 
+# === [PART 1B/6] START ===
+# 功能：Inventory 6欄[日期,項目,位置,數量,單位,總數]最新結餘計算、入庫/出庫/更新庫存寫入與格式化引擎
+def get_inventory_state(inv_rows=None):
+    if inv_rows is None:
+        _, inv_rows = fetch_sheet("Inventory")
+    state = {}
+    for r in (inv_rows or []):
+        if not isinstance(r, list) or len(r) < 2:
+            continue
+        d_raw, item = str(col(r, 0)).strip(), str(col(r, 1)).strip()
+        if d_raw.startswith("日期") or item.startswith("項目") or not item:
+            continue
+        d_s = norm_date(d_raw)
+        loc = str(col(r, 2)).strip()
+        qty_v = parse_num(col(r, 3))
+        unit = str(col(r, 4)).strip()
+        tot_raw = str(col(r, 5)).strip()
+        cur = state.get(item, {"date": "", "loc": "", "qty": 0.0, "unit": ""})
+        if d_s:
+            cur["date"] = d_s
+        if loc:
+            cur["loc"] = loc
+        if unit:
+            cur["unit"] = unit
+        if tot_raw != "":
+            cur["qty"] = round(parse_num(tot_raw), 2)
+        else:
+            cur["qty"] = round(cur["qty"] + qty_v, 2)
+        state[item] = cur
+    return state
+
+def format_inventory_list(inv_rows=None):
+    state = get_inventory_state(inv_rows)
+    if not state:
+        return "📦 目前 Inventory 尚無任何庫存紀錄。"
+    lines = []
+    for item, info in state.items():
+        q_s = f"{int(info['qty'])}" if info["qty"] == int(info["qty"]) else f"{info['qty']:g}"
+        u_s = info["unit"]
+        d_disp = info["date"]
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", d_disp)
+        if m:
+            d_disp = f"{int(m.group(1))}年{int(m.group(2))}月{int(m.group(3))}日"
+        parts = [item, f"{q_s}{u_s}"]
+        if info["loc"]:
+            parts.append(info["loc"])
+        if d_disp:
+            parts.append(d_disp)
+        lines.append(" ".join(parts))
+    return "\n".join(lines)
+
+def apply_inventory_ops(inv_ops, cur_date):
+    if not inv_ops:
+        return True
+    state = get_inventory_state()
+    rows_to_write = []
+    for op in inv_ops:
+        item = str(op.get("item", "")).strip()
+        if not item:
+            continue
+        mode = str(op.get("mode", "add")).strip()
+        val = parse_num(op.get("qty", 0))
+        unit = str(op.get("unit", "")).strip()
+        loc = str(op.get("loc", "")).strip()
+        prev = state.get(item, {"qty": 0.0, "unit": "", "loc": ""})
+        use_unit = unit or prev["unit"]
+        use_loc = loc or prev["loc"]
+        if mode == "set":
+            new_tot = round(val, 2)
+            diff = round(new_tot - prev["qty"], 2)
+        elif mode == "sub":
+            diff = -abs(round(val, 2))
+            new_tot = round(prev["qty"] + diff, 2)
+        else:
+            diff = abs(round(val, 2))
+            new_tot = round(prev["qty"] + diff, 2)
+        state[item] = {"qty": new_tot, "unit": use_unit, "loc": use_loc, "date": cur_date}
+        diff_s = int(diff) if diff == int(diff) else diff
+        tot_s = int(new_tot) if new_tot == int(new_tot) else new_tot
+        rows_to_write.append([cur_date, item, use_loc, diff_s, use_unit, tot_s])
+    return write_rows("Inventory", rows_to_write)
+# === [PART 1B/6] END ===
 
 
 
@@ -363,30 +453,21 @@ def call_ai(prompt_text, sys_prompt, img_b64_list=None, as_json=True):
 
 
 
-
 # === [PART 4/6] START ===
-# 功能：CF_PROMPT 結構化指令（支援試算表入表、Google Calendar 日程及隨手TO-DO自動排次序秒存）
-CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、共用 Google Calendar 及隨手 TO-DO 時間軸清單）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
-{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "todos": [{"due": "YYYY-MM-DD HH:MM", "task": "簡潔事項內容"}], "reply": ""}
+# 功能：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄入庫/出庫/更新庫存 + Google Calendar）與直出攔截引擎
+CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、Inventory 庫存與共用 Google Calendar）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
+{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "inv_ops": [{"mode": "add 或 sub 或 set", "item": "項目名稱", "qty": 數量純數字, "unit": "單位如條/盒/支/包/個", "loc": "位置(無填則留空字串)"}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "reply": ""}
 規則：
 1. Maintenance 維修表（嚴格 6 欄）：日期(YYYY-MM-DD) | 維修部門 | 項目 | 位置 | 費用(純數字如 450 或 0) | 維修人（必填：維修部門、項目、費用、維修人；位置選填填 ""；免費填 0；日期預設今日）。
 2. Purchasing 採購表（嚴格 6 欄）：日期(YYYY-MM-DD) | 部門 | 項目 | 數量(純數字) | 單價(純數字) | 總金額(純數字)（必填：部門、項目、數量、單價、總金額；數量＋單價/總金額自動互相計算）。
-3. 隨手待辦（todos，最重要）：
-   - 凡用戶隨手記低要做的事、提醒或備忘（例如「今日下午要頂更，聽晚要鎖門，今晚要買洗頭水」、「記得交水費」、「聽朝9點開會」），拆分成獨立事項放入 todos（唔好放入 writes 或 cal_ops，除非用戶明確講「mark 日曆 / 放假 / 預約師傅」）。
-   - 根據目前香港時間自動推算精準 due（YYYY-MM-DD HH:MM）：朝早/早上=09:00、中午=12:30、下午/下晝=15:00、傍晚=18:00、今晚/聽晚=20:00、無指定時間預設今日 23:59。
+   - 採購聯動入庫規則（極重要）：若採購輸入中有寫「入庫：入」（或明確說明要入庫），除寫入 Purchasing 外，必須同時在 inv_ops 加入一筆 {"mode": "add", "item": 項目, "qty": 數量, "unit": 單位(若有), "loc": 位置(若有)}；若「入庫：」留空、寫「否」或無提及入庫，inv_ops 必須為 []！
+3. Inventory 庫存直接指令（inv_ops）：
+   - 「入庫」（如「發熱線入庫 2條 13號」）：mode 填 "add"，qty 為正數 2，unit 填 "條"，loc 填 "13號"。
+   - 「出庫」（如「發熱線出庫 1條」）：mode 填 "sub"，qty 為正數 1，unit 填 "條"，loc 填 ""。
+   - 「更新庫存」（如「更新庫存 發熱線 5條 13號」）：mode 填 "set"，qty 為最新總數 5，unit 填 "條"，loc 填 "13號"。
 4. 日程管理（cal_ops）：
    - 僅當用戶明確要求 mark 日曆、請假、預約師傅或更改/取消現有日曆活動時輸出 cal_add 或 cal_update。
-5. 若 intent 為 query，核對歷史紀錄、現有 TO-DO 清單與未來日程，用專業簡潔廣東話回答。"""
-
-def format_todo_list_txt(todos, cur_ts):
-    if not todos:
-        return "📌 目前所有 TO-DO 已全部完成！🎉"
-    lines = ["📌 最新 TO-DO 待辦順序（按時間排列）："]
-    for i, t in enumerate(todos, 1):
-        flag = " ⚠️已過期" if t["due"] < cur_ts else ""
-        lines.append(f"{i}. [{t['due']}] {t['task']}{flag}")
-    lines.append("\n（按頂部「📌 TO-DO」掣即可隨時手動打勾完成）")
-    return "\n".join(lines)
+5. 若 intent 為 query，核對歷史紀錄、現有庫存與未來日程，用專業簡潔廣東話回答。"""
 
 def process_message(user_id, text, img_b64_list=None, mode="chat"):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
@@ -396,12 +477,13 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
     if clean_cmd in ["ok", "確認", "好", "入表", "yes"]:
         pending = PENDING_ACTIONS.pop(user_id, None)
-        if not pending: return "目前沒有待確認的公司紀錄或日程。"
+        if not pending: return "目前沒有待確認的公司紀錄、庫存或日程。"
         ok_w = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending.get("writes", []) if w.get("sheet") and w.get("rows"))
+        ok_i = apply_inventory_ops(pending.get("inv_ops", []), cur_date)
         cal_res = [exec_cal_action(c) for c in pending.get("cal_ops", [])]
         ok_c = all(x[0] for x in cal_res)
         err_c = "; ".join(x[1] for x in cal_res if not x[0])
-        rep = "✅ 已正式寫入 CF record / 同步 Google 日曆！" if (ok_w and ok_c) else f"⚠️ 寫入失敗：{err_c or '試算表連線異常'}"
+        rep = "✅ 已正式寫入 CF record / 更新庫存 / 同步日曆！" if (ok_w and ok_i and ok_c) else f"⚠️ 寫入失敗：{err_c or '試算表連線異常'}"
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 
@@ -421,30 +503,31 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         rep = format_upcoming_cal(history.get("Calendar", []), cur_date)
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
-
-    cur_todos = get_sorted_todos(history.get("TO-DO", []))
-    prompt = f"香港時間：{ts_full} ({hk_now.strftime('%A')})\n現有未完成 TO-DO：{json.dumps(cur_todos, ensure_ascii=False)}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n未來30日現有日程：{json.dumps(history.get('Calendar', []), ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(search_history_records(history, text), ensure_ascii=False)}\n過去365日完整明細：{json.dumps(get_all_history_trimmed(history, cur_date), ensure_ascii=False)}\n最近對話上下文：\n{get_recent_ops_chat(history.get('ops_logs', []))}\n待確認上文：{json.dumps(PENDING_ACTIONS.get(user_id), ensure_ascii=False)}\n用戶輸入：{text}"
-    res = call_ai(prompt, CF_PROMPT, img_b64_list, as_json=True)
-    writes, cal_ops, new_todos = res.get("writes") or [], res.get("cal_ops") or [], res.get("todos") or []
-
-    if new_todos:
-        rows_to_add = [[t.get("due", ts_full), t.get("task", ""), "todo", ts_full] for t in new_todos if t.get("task")]
-        if write_rows("TO-DO", rows_to_add):
-            latest_todos = get_sorted_todos()
-            rep = f"✅ 已記低 {len(rows_to_add)} 項並按時間排好次序：\n\n" + format_todo_list_txt(latest_todos, ts_full)
-        else:
-            rep = "⚠️ 寫入 TO-DO 分頁失敗，請檢查 Google Sheets 是否已建立名為「TO-DO」的分頁。"
+    if clean_cmd in ["庫存", "inventory", "存貨"]:
+        rep = format_inventory_list()
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
+
+    inv_state = get_inventory_state()
+    prompt = f"香港時間：{ts_full} ({hk_now.strftime('%A')})\n現有庫存狀態：{json.dumps(inv_state, ensure_ascii=False)}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n未來30日現有日程：{json.dumps(history.get('Calendar', []), ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(search_history_records(history, text), ensure_ascii=False)}\n過去365日完整明細：{json.dumps(get_all_history_trimmed(history, cur_date), ensure_ascii=False)}\n最近對話上下文：\n{get_recent_ops_chat(history.get('ops_logs', []))}\n待確認上文：{json.dumps(PENDING_ACTIONS.get(user_id), ensure_ascii=False)}\n用戶輸入：{text}"
+    res = call_ai(prompt, CF_PROMPT, img_b64_list, as_json=True)
+    writes, inv_ops, cal_ops = res.get("writes") or [], res.get("inv_ops") or [], res.get("cal_ops") or []
 
     if res.get("intent") == "query":
         rep = res.get("reply") or "收到。"
     elif res.get("missing"):
-        PENDING_ACTIONS[user_id] = {"writes": writes, "cal_ops": cal_ops}
+        PENDING_ACTIONS[user_id] = {"writes": writes, "inv_ops": inv_ops, "cal_ops": cal_ops}
         rep = f"⚠️ 請先補充以下資料再執行：**{ '、'.join(res.get('missing')) }**"
-    elif writes or cal_ops:
-        PENDING_ACTIONS[user_id] = {"writes": writes, "cal_ops": cal_ops}
+    elif writes or inv_ops or cal_ops:
+        PENDING_ACTIONS[user_id] = {"writes": writes, "inv_ops": inv_ops, "cal_ops": cal_ops}
         pretty = [f"• [{w.get('sheet','')}] " + " | ".join(str(x) for x in r) for w in writes for r in w.get("rows", [])]
+        for iv in inv_ops:
+            m_tag = {"add": "入庫", "sub": "出庫", "set": "更新庫存"}.get(iv.get("mode", "add"), "庫存")
+            q_v = parse_num(iv.get("qty", 0))
+            q_s = int(q_v) if q_v == int(q_v) else q_v
+            u_s = str(iv.get("unit", "")).strip()
+            l_s = f" | 位置:{iv.get('loc')}" if iv.get("loc") else ""
+            pretty.append(f"• [Inventory-{m_tag}] {iv.get('item','')} | {q_s}{u_s}{l_s}")
         for c in cal_ops:
             tag = "🗑️ 刪除日程" if c.get("delete") else ("🔄 更改日程" if c.get("action") == "cal_update" else "📅 新增日程")
             t_disp = c.get("start", "")[:10] if c.get("all_day") else c.get("start", "")[:16].replace("T", " ")
@@ -460,21 +543,22 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 
+
 # === [PART 5A/6] START ===
-# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/TO-DO順序、TO-DO彈窗極簡輸入框、今日暖焦糖高亮與垂直對齊清單）
+# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/庫存/TO-DO四掣、TO-DO彈窗極簡輸入框與垂直對齊清單）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#090d16;color:#f8fafc;display:flex;justify-content:center}
 .app-shell{width:100%;max-width:960px;height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b}
-.top-bar{flex-shrink:0;width:100%;display:flex;gap:8px;padding:8px 12px;background:#1e293b;border-bottom:1px solid #334155;z-index:10}
+.top-bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:8px 10px;background:#1e293b;border-bottom:1px solid #334155;z-index:10}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word;overflow-wrap:anywhere;cursor:pointer}
 .u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
 .ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px}
 .bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:7px 10px 4px;background:#1e293b;border-top:1px solid #334155;align-items:center}
-.chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:none;padding:0 6px;border-radius:999px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
+.chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:none;padding:0 4px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
 .chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
 .ico-btn{height:34px;padding:0 12px;font-size:17px;cursor:pointer;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:999px;color:#fff}
 .inp{flex-shrink:0;width:100%;display:flex;gap:8px;padding:4px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
@@ -496,6 +580,7 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 <div class="top-bar">
   <button class="chip ok" onclick="quick('本月統計')">📊 本月統計</button>
   <button class="chip ok" onclick="quick('日程')">📅 日程</button>
+  <button class="chip ok" onclick="quick('庫存')">📦 庫存</button>
   <button class="chip ok" onclick="openTodoModal()">📌 TO-DO</button>
 </div>
 <div id="chat"></div>
@@ -507,7 +592,7 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
   <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
 </div>
 <div class="inp">
-  <input type="text" id="txt" placeholder="輸入維修、採購、日程或查詢..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
+  <input type="text" id="txt" placeholder="輸入維修、採購、庫存或日程..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
   <button class="send" onclick="sendMsg('chat')">發送</button>
 </div>
 </div>
@@ -523,6 +608,9 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 </div>
 """
 # === [PART 5A/6] END ===
+
+
+
 
 
 
@@ -617,15 +705,11 @@ async function addTodoInModal(){
 
 
 
-
-
-
-
 # === [PART 5C/6] START ===
-# 功能：前端JS引擎（B段：圖片壓縮、發送請求與跳秒計時，並拼合完整HTML_CF）
+# 功能：前端JS引擎（B段：採購含入庫模板、圖片壓縮、發送請求與跳秒計時，並拼合完整HTML_CF）
 HTML_JS_2 = """
 function quick(t){document.getElementById("txt").value=t;sendMsg("chat");}
-function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額：";inp.focus();}
+function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：";inp.focus();}
 function compressImg(file){return new Promise(res=>{let fr=new FileReader();fr.onload=()=>{let img=new Image();img.onload=()=>{let w=img.width,h=img.height,max=1280;if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}let cv=document.createElement("canvas");cv.width=w;cv.height=h;cv.getContext("2d").drawImage(img,0,0,w,h);res({mime:"image/jpeg",data:cv.toDataURL("image/jpeg",0.75).split(",").pop()});};img.src=fr.result;};fr.readAsDataURL(file);});}
 async function sendMsg(mode="chat"){
   let inp=document.getElementById("txt"),fileList=Array.from(document.getElementById("imgs").files).slice(0,3),val=inp.value.trim();
@@ -651,6 +735,10 @@ checkAuth();
 
 HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 # === [PART 5C/6] END ===
+
+
+
+
 
 
 
