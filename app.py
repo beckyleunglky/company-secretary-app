@@ -9,12 +9,13 @@
 #    與一行中文功能備註；修改任何分段必須輸出 100% 完整逐行版。
 # 2. 全檔模組架構（PART 1/6 至 PART 6/6，含插段 1B 及第 5 段 5A/5B/5C）：
 #    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 最新狀態合併、徹底過濾標題列與上限 30 條排序）與共用日曆讀寫。
-#    - PART 1B/6     ：Inventory 6 欄 [日期, 項目, 位置(選填), 數量, 單位, 總數] 結餘計算、入庫/出庫/更新庫存寫入與格式化。
+#    - PART 1B/6     ：Inventory 6 欄 [日期, 項目, 位置(選填), 數量, 單位, 總數] 結餘計算、入庫/出庫/更新庫存寫入與
+#                       全半形視覺寬度自動對齊格式化引擎（_disp_width / _pad_right）。
 #    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
 #    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
 #    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆）與直出攔截引擎。
-#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、頂列本月統計/日程/庫存/TO-DO、採購含入庫模板、
-#                       彈窗動態日期標題、極簡 To do... 輸入框、今日暖焦糖高亮、垂直對齊打勾清單、本地10條記憶）。
+#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、氣泡等寬對齊支援、頂列本月統計/日程/庫存/TO-DO、
+#                       採購含入庫模板、彈窗動態日期標題、極簡 To do... 輸入框、今日暖焦糖高亮、本地10條記憶）。
 #    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask 路由（含未來7日精準日曆對照 TO-DO 新增與永久
 #                       Tick/Untick 追加接口）與伺服器啟動入口。
 #
@@ -34,7 +35,8 @@
 # 3. Inventory（嚴格 6 欄）  ：[日期(YYYY-MM-DD), 項目, 位置(選填), 數量(變動差額), 單位, 總數]
 #    - 支援三種操作（經預覽確認後寫入）：「入庫」（加上數量）、「出庫」（減去數量，自動沿用單位與位置）、
 #      「更新庫存」（直接設定最新盤點總數並計算差額）。
-#    - 頂部「📦 庫存」掣直出最新存貨清單，格式：「項目 數量單位 位置 最後更新日期」（如「發熱線 2條 13號 2026年12月3日」）。
+#    - 頂部「📦 庫存」掣直出最新存貨清單，自動計算全半形寬度補齊空格並以「 | 」垂直對齊：
+#      「2000火發熱線  2條 | 枱13 | 2026年12月3日」。
 # 4. TO-DO（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
 #    - 欄位：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
 #    - 精準日曆對照與視覺高亮：後端直接生成未來 7 日精準日曆對照表（杜絕星期算錯），統一格式化為兩位數日期
@@ -65,7 +67,6 @@
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
 # ==============================================================================
-
 
 
 
@@ -192,7 +193,15 @@ def get_recent_ops_chat(logs_rows):
 
 
 # === [PART 1B/6] START ===
-# 功能：Inventory 6欄[日期,項目,位置,數量,單位,總數]最新結餘計算、入庫/出庫/更新庫存寫入與格式化引擎
+# 功能：Inventory 6欄[日期,項目,位置,數量,單位,總數]最新結餘計算、入庫/出庫/更新庫存寫入與像素級對齊格式化引擎
+def _disp_width(s):
+    return sum(2 if ord(ch) > 127 else 1 for ch in str(s))
+
+def _pad_right(s, target_w):
+    cur = _disp_width(s)
+    diff = max(0, target_w - cur)
+    return str(s) + ("\u3000" * (diff // 2)) + (" " * (diff % 2))
+
 def get_inventory_state(inv_rows=None):
     if inv_rows is None:
         _, inv_rows = fetch_sheet("Inventory")
@@ -226,20 +235,26 @@ def format_inventory_list(inv_rows=None):
     state = get_inventory_state(inv_rows)
     if not state:
         return "📦 目前 Inventory 尚無任何庫存紀錄。"
-    lines = []
+    rows_info = []
     for item, info in state.items():
         q_s = f"{int(info['qty'])}" if info["qty"] == int(info["qty"]) else f"{info['qty']:g}"
-        u_s = info["unit"]
+        qu_s = f"{q_s}{info['unit']}"
         d_disp = info["date"]
         m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", d_disp)
         if m:
             d_disp = f"{int(m.group(1))}年{int(m.group(2))}月{int(m.group(3))}日"
-        parts = [item, f"{q_s}{u_s}"]
-        if info["loc"]:
-            parts.append(info["loc"])
+        rows_info.append((item, qu_s, info["loc"], d_disp))
+    max_item_w = max(_disp_width(x[0]) for x in rows_info) + 2
+    max_qu_w = max(_disp_width(x[1]) for x in rows_info)
+    lines = []
+    for item, qu_s, loc, d_disp in rows_info:
+        col1 = _pad_right(item, max_item_w) + (" " * max(0, max_qu_w - _disp_width(qu_s))) + qu_s
+        seg = [col1]
+        if loc:
+            seg.append(loc)
         if d_disp:
-            parts.append(d_disp)
-        lines.append(" ".join(parts))
+            seg.append(d_disp)
+        lines.append(" | ".join(seg))
     return "\n".join(lines)
 
 def apply_inventory_ops(inv_ops, cur_date):
@@ -545,7 +560,7 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 # === [PART 5A/6] START ===
-# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/庫存/TO-DO四掣、TO-DO彈窗極簡輸入框與垂直對齊清單）
+# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/庫存/TO-DO四掣、氣泡等寬對齊支援與TO-DO垂直對齊清單）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
@@ -554,9 +569,9 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .app-shell{width:100%;max-width:960px;height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b}
 .top-bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:8px 10px;background:#1e293b;border-bottom:1px solid #334155;z-index:10}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
-.msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word;overflow-wrap:anywhere;cursor:pointer}
+.msg{max-width:92%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:14.5px;font-family:"PingFang HK","Noto Sans CJK TC","Microsoft JhengHei",monospace;font-variant-numeric:tabular-nums;word-break:break-word;overflow-wrap:anywhere;cursor:pointer}
 .u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px}
+.ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px;font-family:-apple-system,sans-serif}
 .bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:7px 10px 4px;background:#1e293b;border-top:1px solid #334155;align-items:center}
 .chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:none;padding:0 4px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
 .chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
@@ -608,7 +623,6 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 </div>
 """
 # === [PART 5A/6] END ===
-
 
 
 
