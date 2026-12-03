@@ -667,95 +667,85 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 
 
 
-# === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：本地最後10條對話記憶、氣泡粗體渲染與靜音複製、TO-DO今日暖焦糖高亮與雙向勾選）
-HTML_JS_1 = """<script>
-let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
-if(pin) localStorage.setItem("cf_pin", pin);
-let savedMsgs = [];
-try { savedMsgs = JSON.parse(localStorage.getItem("cf_recent_msgs") || "[]"); } catch(e) { savedMsgs = []; }
-function saveLocalMsgs(){ try { localStorage.setItem("cf_recent_msgs", JSON.stringify(savedMsgs.slice(-10))); } catch(e) {} }
-function copySilent(txt, onDone){
-  if(!txt) return;
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(txt).then(()=>{if(onDone)onDone();}).catch(()=>{let ta=document.createElement("textarea");ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand("copy");document.body.removeChild(ta);if(onDone)onDone();});
-  } else { let ta=document.createElement("textarea");ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand("copy");document.body.removeChild(ta);if(onDone)onDone(); }
-}
-async function checkAuth(){try{let r=await fetch("/api/cf_dash?pin="+encodeURIComponent(pin||""));if(r.status===401){localStorage.removeItem("cf_pin");alert("PIN 錯誤");location.reload();}}catch(e){}}
-function nowHM(){let d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");}
-function getTodayPrefix(){let d=new Date();return String(d.getDate()).padStart(2,"0")+"號";}
-function getTodayYMD(){let d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
-function fmtBoldHtml(t){
-  let esc=String(t||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-  return esc.replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
-}
-function addMsg(t,cls,tmStr){
-  let d=document.createElement("div");d.className="msg "+cls;d.title="輕點複製內容";
-  let body=document.createElement("div");
-  body.innerHTML=fmtBoldHtml(t);
-  let origT=tmStr||nowHM();
-  let s=document.createElement("span");s.className="ts";s.innerText=origT;
-  d.onclick=()=>{let sel=window.getSelection?window.getSelection().toString():"";if(sel)return;copySilent(body.innerText,()=>{s.innerText="✅ 已複製";s.style.opacity="1";setTimeout(()=>{s.innerText=origT;s.style.opacity=".65";},1200);});};
-  d.appendChild(body);d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return body;
-}
-function closeTodoModal(){document.getElementById("todoModal").style.display="none";}
-function splitTodoDisplay(raw){
-  let s=String(raw||"").trim().replace(/^(\d)號/, "0$1號");
-  let m=s.match(/^(\d{2}號\s*星期[一二三四五六日天])\s*(.*)$/);
-  if(m) return {prefix: m[1].replace(/\s+/g, " "), title: m[2] || ""};
-  return {prefix: "", title: s};
-}
-function renderTodoItems(list){
-  let box=document.getElementById("todoList");
-  if(!list.length){box.innerHTML="<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>";return;}
-  box.innerHTML="";
-  let tdPref=getTodayPrefix(),tdYmd=getTodayYMD();
-  list.forEach(it=>{
-    let isDone=it.status==="done";
-    let parts=splitTodoDisplay(it.task);
-    let isToday=(parts.prefix&&parts.prefix.startsWith(tdPref))||(String(it.due||"").startsWith(tdYmd));
-    let row=document.createElement("div");
-    row.className="td-item"+(isToday&&!isDone?" today":"")+(isDone?" done":"");
-    row.innerHTML="<div class='td-chk'>"+(isDone?"✅":"⬜")+"</div>"+(parts.prefix?"<div class='td-prefix'></div>":"")+"<div class='td-title'></div>";
-    if(parts.prefix) row.querySelector(".td-prefix").innerText=parts.prefix;
-    row.querySelector(".td-title").innerText=parts.title;
-    row.onclick=async()=>{
-      isDone=!isDone;
-      row.classList.toggle("done",isDone);
-      row.classList.toggle("today",isToday&&!isDone);
-      row.querySelector(".td-chk").innerText=isDone?"✅":"⬜";
-      await fetch("/api/cf_todo_toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,row_index:it.row_index,due:it.due,task:it.task,status:isDone?"done":"todo",created:it.created})});
-    };
-    box.appendChild(row);
-  });
-}
-async function openTodoModal(){
-  let m=document.getElementById("todoModal"),box=document.getElementById("todoList"),hd=m.querySelector(".modal-hd span");
-  let now=new Date();
-  if(hd) hd.innerText="📌 To-Do "+now.getFullYear()+"-"+(now.getMonth()+1)+"-"+now.getDate();
-  m.style.display="flex";box.innerHTML="⏳ 載入中...";
-  try{
-    let r=await fetch("/api/cf_todos?pin="+encodeURIComponent(pin||""));
-    let d=await r.json();
-    renderTodoItems(d.todos||[]);
-  }catch(e){box.innerHTML="⚠️ 載入失敗："+e.message;}
-}
-async function addTodoInModal(){
-  let inp=document.getElementById("tdInp"),btn=document.getElementById("tdAddBtn"),val=inp.value.trim();
-  if(!val||btn.disabled)return;
-  btn.disabled=true;let sec=0;btn.innerText="⏳ 0s";
-  let iv=setInterval(()=>{sec++;btn.innerText="⏳ "+sec+"s";},1000);
-  try{
-    let r=await fetch("/api/cf_todo_add",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val})});
-    let d=await r.json();
-    clearInterval(iv);btn.disabled=false;btn.innerText="➕ 新增";
-    if(!r.ok||d.error)throw new Error(d.error||"新增失敗");
-    inp.value="";
-    renderTodoItems(d.todos||[]);
-  }catch(e){clearInterval(iv);btn.disabled=false;btn.innerText="➕ 新增";alert("⚠️ "+e.message);}
-}
-"""
-# === [PART 5B/6] END ===
+# === [PART 5B/9] START ===
+# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：區分買食材與進食、不/唔/no預覽修改自動重算金額、五大查詢直出）
+def process_message(user_id, text, imgs, proj):
+    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
+    ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
+    clean_txt = (text or "").strip()
+    proj = proj or {"id": "record", "name": "📝 Record", "mode": "record", "persona": ""}
+    mode = proj.get("mode", "record")
+    pid = proj.get("id", "record")
+
+    if pid == "ocr" or mode == "ocr":
+        return handle_ocr_mode(clean_txt, imgs or [], ts_str)
+
+    sh = get_sheet()
+
+    if mode != "record":
+        return handle_consultant_mode(sh, clean_txt, imgs or [], proj, ts_str)
+
+    low_cmd = clean_txt.lower()
+    if low_cmd in ("ok", "confirm", "確認", "好", "係", "入表"):
+        pending = PENDING_RECORDS.pop(user_id, None)
+        if not pending:
+            return "⚠️ 目前沒有待確認的預覽紀錄。"
+        summary = commit_pending_to_sheets(sh, pending, hk_now)
+        return f"✅ 已成功寫入 Google Sheets（{summary}）！"
+
+    if clean_txt in ("取消", "cancel", "Cancel", "唔要", "算"):
+        PENDING_RECORDS.pop(user_id, None)
+        return "🗑️ 已取消剛才的預覽紀錄。"
+
+    if low_cmd in ("diet", "進度分析") or ("蛋白質" in clean_txt and ("缺口" in clean_txt or "進度" in clean_txt or "analysis" in low_cmd)):
+        return handle_daily_analysis(sh)
+    if low_cmd in ("body", "查體脂", "查體重", "查身體"):
+        return handle_body_query(sh)
+    if low_cmd in ("expense", "查消費", "本月開支"):
+        return handle_expense_query(sh, hk_now)
+    if low_cmd in ("skin", "查護膚"):
+        return handle_skin_query(sh, hk_now)
+    if "存貨" in clean_txt or "inventory" in low_cmd:
+        return handle_inventory_query(sh)
+
+    prev_pending = PENDING_RECORDS.get(user_id)
+    is_edit_pending = bool(prev_pending) and any(k in low_cmd for k in ("不", "唔", "no", "改", "刪", "除", "走"))
+    prev_ctx = (
+        f"\n【上一筆待確認預覽（用戶正在修改此預覽，特別是包含「不/唔/no/刪/改」等字眼時，必須直接在此 JSON 上刪改對應項目後完整輸出，絕不可清空其他未要求刪除的項目！）】：\n"
+        f"{json.dumps(prev_pending, ensure_ascii=False)}\n"
+    ) if prev_pending else ""
+    if is_edit_pending:
+        prev_ctx += (
+            "【強制指令】：用戶明確要求修改上述待確認預覽（例如「不用入intake」、「改單價53.1」等）：\n"
+            "1. 被否決的類別設為 []，完整保留其餘項目。\n"
+            "2. 若修改了 accounting 的「單價（unit_price）」或「數量（qty）」，必須自動重新計算 total = qty * unit_price（例如 qty=2, unit_price=53.1，則 total 必須更新為 106.2）；若直接修改「總計（total）」，則重算 unit_price = total / qty。\n"
+        )
+
+    prompt = (
+        "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物/體脂磅/護膚/皮膚特寫圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
+        "{\n"
+        '  "intake": [{"item": "食物/飲品/補充品名", "portion": "份量如200g/2粒/500ml/1份", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字}],\n'
+        '  "accounting": [{"category": "食/衣/住/行/娛樂/醫療/其他", "item": "消費項目", "qty": 數量數字(預設1), "unit_price": 單價數字, "total": 總金額數字, "payment": "付款方式如八達通/Red/TB/Earn more/現金(無提及則留空字串)"}],\n'
+        '  "medical": [{"category": "Body Measurement/Vital Signs/Lab Result", "item": "指標名稱如體重/心率/BMI/血壓/體脂率", "value": "帶單位數值如56.3kg或90次/分或22.6"}],\n'
+        '  "skincare": [{"period": "早或晚(無提及則留空字串)", "products": "使用的護膚品/面膜名稱(無則留空字串)", "device_mode": "使用的美容儀及模式(無則留空字串)", "condition": "皮膚狀況重點摘要(例如雙頰微紅、T字位略油、毛孔粗大、乾燥脫皮、暗粒等；無則留空字串)"}],\n'
+        '  "inventory": [{"item": "物品名稱", "delta": 變動總數量數字, "unit": "最小使用單位如粒/片/支/包/罐/個(無提及則留空字串)"}]\n'
+        "}\n"
+        "【嚴格規則】\n"
+        "1. 買食材 vs 進食區分規則（極重要！）：\n"
+        "   - 凡用戶是「買食材/買食品/超市購物/收據記帳」（例如帶有價格 $、單價/總計、付款方式、[accounting]、或說「買了、超市、收據」），即使項目是食物或飲品，也**只記在 accounting，intake 必須為空陣列 []**！\n"
+        "   - 只有當用戶明確表示「吃了、飲了、早餐/午餐/晚餐/下午茶/宵夜、進食、食咗」或純列出餐點而無價格時，才放入 intake。\n"
+        "   - 若用戶回覆帶有「不/唔/no/改」（如「不用入intake」、「改單價53.1」），請直接修改上一筆待確認預覽的 JSON，並自動重算單價與總計。\n"
+        "2. intake 營養估算規則：凡有實際進食食物或飲品，必須根據香港常見餐飲份量主動合理估算 protein（克）、iron（毫克）、water（毫升，湯水/飲品估算水量，固體食物填0）與 kcal（卡路里），不可全填 0；純維他命補充品無熱量則可填 0。\n"
+        "3. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他；單價與數量明確時，total 必須等於 qty * unit_price。\n"
+        "4. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
+        "5. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare；若為皮膚特寫相片，請用簡潔客觀的繁體中文重點描述膚況（如泛紅位置、出油度、乾燥脫皮、暗粒痘印、光澤感等）填入 condition。\n"
+        "6. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶輸入帶包裝乘法（如「30粒x10」或「每盒30粒入庫10盒」），必須自動計算總數 delta（如 300）並提取最小單位 unit（如「粒」）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
+        "7. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
+        "8. 若無該類別紀錄，回傳空陣列 []。"
+        f"{prev_ctx}"
+    )
+# === [PART 5B/9] END ===
+
 
 
 
