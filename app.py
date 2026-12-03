@@ -11,11 +11,11 @@
 #    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 最新狀態合併、徹底過濾標題列與上限 30 條排序）與共用日曆讀寫。
 #    - PART 1B/6     ：Inventory 6 欄 [日期, 項目, 位置(選填), 數量, 單位, 總數] 結餘計算、入庫/出庫/更新庫存寫入與
 #                       全半形視覺寬度自動對齊格式化引擎（_disp_width / _pad_right）。
-#    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計與未來 7 日共用日程格式化引擎。
+#    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計（千分位逗號與金額右對齊格式）與未來 7 日日程。
 #    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
 #    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆）與直出攔截引擎。
-#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、氣泡等寬對齊支援、頂列本月統計/日程/庫存/TO-DO、
-#                       採購含入庫模板、彈窗動態日期標題、極簡 To do... 輸入框、今日暖焦糖高亮、本地10條記憶）。
+#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、氣泡等寬對齊與粗體渲染、頂列本月統計/日程/庫存/
+#                       TO-DO、採購含入庫模板、彈窗動態日期標題、極簡 To do... 輸入框、今日暖焦糖高亮、本地10條記憶）。
 #    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask 路由（含未來7日精準日曆對照 TO-DO 新增與永久
 #                       Tick/Untick 追加接口）與伺服器啟動入口。
 #
@@ -50,8 +50,8 @@
 # 6. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
 #    （無誤入主日曆 Fallback），支援自然語言新增、更改日期時間、取消日程；「📅 日程」按鈕直出未來 7 日
 #    行程（格式：11 Nov (Mon)，含時間與活動標題）。
-# 7. 本月統計固定格式        ：由後端直出「維修:$金額 / 採購:$金額 / 合共:$金額」及各部門明細
-#    （維修：部門, 次數, $金額；採購：部門, $金額）。
+# 7. 本月統計固定格式        ：千分位逗號＋金額右對齊垂直排列，「**維修 :**」與「**採購 :**」粗體顯示：
+#    「維修 : $   750 / 採購 : $ 1,584 / --------------- / 合共 : $ 2,334」及各部門明細（水吧 1次 共 $ 500）。
 # 8. 前端 UI/UX 與互動體驗   ：
 #    - 固定 .app-shell（100dvh 貼齊手機螢幕，平板/桌面居中 960px 邊框），統一焦糖琥珀色（#9a5b13）與
 #      深色主題欄（#1e293b），簡化開場白「🏢 Ops 已就緒」。
@@ -293,7 +293,7 @@ def apply_inventory_ops(inv_ops, cur_date):
 
 
 # === [PART 2/6] START ===
-# 功能：過去365日明細修剪、關鍵字搜尋、本月統計與未來7日共用日程格式化引擎（已修正tuple拆包）
+# 功能：過去365日明細修剪、關鍵字搜尋、本月統計（千分位逗號與金額右對齊格式）與未來7日共用日程格式化引擎
 def get_all_history_trimmed(history, cur_date):
     try:
         cutoff = (datetime.strptime(cur_date, "%Y-%m-%d") - timedelta(days=365)).strftime("%Y-%m-%d")
@@ -327,7 +327,7 @@ def search_history_records(history, query_text):
     return list(itertools.islice(matches, 0, 30))
 
 def fmt_money(val):
-    return f"{int(val)}" if val == int(val) else f"{val:.1f}"
+    return f"{int(val):,}" if val == int(val) else f"{val:,.1f}"
 
 def compute_cf_stats(history, cur_date):
     cur_month = cur_date[:7]
@@ -356,9 +356,33 @@ def compute_cf_stats(history, cur_date):
                 purch_month += amt
                 purch_by_dept[dept] = purch_by_dept.get(dept, 0.0) + amt
 
-    m_lines = [f"{k}, {cnt}, ${fmt_money(amt)}" for k, (cnt, amt) in maint_by_dept.items()] or ["無紀錄, 0, $0"]
-    p_lines = [f"{k}, ${fmt_money(amt)}" for k, amt in purch_by_dept.items()] or ["無紀錄, $0"]
-    summary_txt = f"維修:${fmt_money(maint_month)}\n採購:${fmt_money(purch_month)}\n合共:${fmt_money(maint_month + purch_month)}\n\n維修\n" + "\n".join(m_lines) + "\n\n採購\n" + "\n".join(p_lines)
+    tot_month = maint_month + purch_month
+    top_strs = [fmt_money(maint_month), fmt_money(purch_month), fmt_money(tot_month)]
+    w_top = max(len(s) for s in top_strs) + 1
+    head_block = (
+        f"維修 : ${top_strs[0].rjust(w_top)}\n"
+        f"採購 : ${top_strs[1].rjust(w_top)}\n"
+        f"---------------\n"
+        f"合共 : ${top_strs[2].rjust(w_top)}"
+    )
+
+    if maint_by_dept:
+        m_items = [(k, cnt, fmt_money(amt)) for k, (cnt, amt) in maint_by_dept.items()]
+        wm_d = max(_disp_width(x[0]) for x in m_items) + 1
+        wm_a = max(len(x[2]) for x in m_items) + 1
+        m_lines = [f"{_pad_right(k, wm_d)}{cnt}次 共 ${s.rjust(wm_a)}" for k, cnt, s in m_items]
+    else:
+        m_lines = ["無紀錄"]
+
+    if purch_by_dept:
+        p_items = [(k, fmt_money(amt)) for k, amt in purch_by_dept.items()]
+        wp_d = max(_disp_width(x[0]) for x in p_items) + 2
+        wp_a = max(len(x[1]) for x in p_items) + 1
+        p_lines = [f"{_pad_right(k, wp_d)}${s.rjust(wp_a)}" for k, s in p_items]
+    else:
+        p_lines = ["無紀錄"]
+
+    summary_txt = f"{head_block}\n\n**維修 :**\n" + "\n".join(m_lines) + "\n\n**採購 :**\n" + "\n".join(p_lines)
     return {"summary_txt": summary_txt, "maint_all_time": round(maint_total, 1), "purch_all_time": round(purch_total, 1)}
 
 def format_upcoming_cal(events, cur_date):
@@ -629,9 +653,8 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 
 
 
-
 # === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：本地最後10條對話記憶、點擊氣泡複製、TO-DO今日暖焦糖高亮與雙向Tick/Untick切換）
+# 功能：前端JS引擎（A段：本地最後10條對話記憶、氣泡粗體渲染與靜音複製、TO-DO今日暖焦糖高亮與雙向勾選）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
@@ -648,9 +671,14 @@ async function checkAuth(){try{let r=await fetch("/api/cf_dash?pin="+encodeURICo
 function nowHM(){let d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");}
 function getTodayPrefix(){let d=new Date();return String(d.getDate()).padStart(2,"0")+"號";}
 function getTodayYMD(){let d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function fmtBoldHtml(t){
+  let esc=String(t||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  return esc.replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
+}
 function addMsg(t,cls,tmStr){
   let d=document.createElement("div");d.className="msg "+cls;d.title="輕點複製內容";
-  let body=document.createElement("div");body.innerText=t;
+  let body=document.createElement("div");
+  body.innerHTML=fmtBoldHtml(t);
   let origT=tmStr||nowHM();
   let s=document.createElement("span");s.className="ts";s.innerText=origT;
   d.onclick=()=>{let sel=window.getSelection?window.getSelection().toString():"";if(sel)return;copySilent(body.innerText,()=>{s.innerText="✅ 已複製";s.style.opacity="1";setTimeout(()=>{s.innerText=origT;s.style.opacity=".65";},1200);});};
@@ -719,8 +747,9 @@ async function addTodoInModal(){
 
 
 
+
 # === [PART 5C/6] START ===
-# 功能：前端JS引擎（B段：採購含入庫模板、圖片壓縮、發送請求與跳秒計時，並拼合完整HTML_CF）
+# 功能：前端JS引擎（B段：採購含入庫模板、圖片壓縮、發送請求即時粗體渲染與跳秒計時，並拼合完整HTML_CF）
 HTML_JS_2 = """
 function quick(t){document.getElementById("txt").value=t;sendMsg("chat");}
 function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：";inp.focus();}
@@ -737,7 +766,7 @@ async function sendMsg(mode="chat"){
   try{
     let r=await fetch("/api/cf_chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,imgs:imgs,mode:mode}),signal:ctrl.signal});
     clearTimeout(timer);clearInterval(iv);let d=await r.json();
-    let rep=d.reply||d.error||"無回應";waitBody.innerText=rep;
+    let rep=d.reply||d.error||"無回應";waitBody.innerHTML=fmtBoldHtml(rep);
     savedMsgs.push({role:"b",text:rep,tm:nowHM()});saveLocalMsgs();
   }catch(e){clearTimeout(timer);clearInterval(iv);waitBody.innerText=e.name==="AbortError"?"⚠️ 請求超時（55秒），請重試一次。":"⚠️ 連線錯誤："+e.message;}
   let c=document.getElementById("chat");c.scrollTop=c.scrollHeight;
@@ -749,8 +778,6 @@ checkAuth();
 
 HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 # === [PART 5C/6] END ===
-
-
 
 
 
