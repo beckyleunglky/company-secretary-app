@@ -785,10 +785,8 @@ HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 
 
 
-
-
 # === [PART 6/6] START ===
-# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含未來7日精準日曆對照與永久Tick/Untick）
+# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含防503自動降級保底TO-DO新增與永久Tick/Untick）
 def build_ops_png():
     import zlib, struct
     w, h = 192, 192
@@ -856,16 +854,26 @@ def api_cf_todo_add():
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
     wk_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+    today_prefix = f"{hk_now.day:02d}號 {wk_zh[hk_now.weekday()]}"
     cal_map = []
     for i in range(8):
         d = hk_now + timedelta(days=i)
         tag = "今日" if i == 0 else ("明日" if i == 1 else ("後日" if i == 2 else ""))
         cal_map.append(f"{tag} {d.strftime('%Y-%m-%d')} = {d.day:02d}號 {wk_zh[d.weekday()]}".strip())
     sys_p = '你係短期7日隨手待辦拆解助手。必須嚴格對照「未來7日精準日曆」換算日期與星期，輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM","task":"XX號 星期X 事項內容"}]}。規則：task 必須統一為兩位數日期「XX號 星期幾 事項」（如「02號 星期三 掉單」、「03號 星期四 通知水吧關冰粒機」）；due 則為對應日期＋排序時間（朝早09:00、中午12:30、下午15:00、傍晚18:00、晚/今晚20:00、無指定時間23:59）。'
+    items = []
     try:
         user_p = f"目前香港時間：{ts_full}\n未來7日精準日曆：\n" + "\n".join(cal_map) + f"\n用戶輸入：{txt}"
         res = call_ai(user_p, sys_p, None, as_json=True)
-        items = res.get("todos") or [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": txt}]
+        items = res.get("todos") or []
+    except Exception:
+        items = []
+
+    if not items:
+        fallback_task = txt if re.match(r"^\d{1,2}號", txt) else f"{today_prefix} {txt}"
+        items = [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": fallback_task}]
+
+    try:
         rows = [[it.get("due", ts_full), it.get("task", txt), "todo", ts_full] for it in items if it.get("task")]
         if not write_rows("TO-DO", rows):
             return jsonify({"error": "寫入 TO-DO 分頁失敗，請確認試算表已有 TO-DO 分頁"}), 500
