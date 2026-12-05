@@ -5,20 +5,21 @@
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 60-80 行必須按功能拆分為多段
-#    （如 PART 1/1B/6、PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）
+#    （如 PART 1/1B/1C/6、PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）
 #    與一行中文功能備註；修改任何分段必須輸出 100% 完整逐行版。
-# 2. 全檔模組架構（PART 1/6 至 PART 6/6，含插段 1B 及第 5 段 5A/5B/5C）：
+# 2. 全檔模組架構（PART 1/6 至 PART 6/6，含插段 1B/1C 及第 5 段 5A/5B/5C）：
 #    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 最新狀態合併、徹底過濾標題列與上限 30 條排序）與共用日曆讀寫。
 #    - PART 1B/6     ：Inventory 6 欄 [日期, 項目, 位置(選填), 數量, 單位, 總數] 結餘計算、入庫/出庫/更新庫存寫入與
 #                       全半形視覺寬度自動對齊格式化引擎（_disp_width / _pad_right）。
+#    - PART 1C/6     ：試算表 #列號 區間查詢（如 Maintenance #40-#50 / 查紀錄）、入表自動回報#列號與已入表修改/刪除。
 #    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計（千分位逗號與金額右對齊格式）與未來 7 日日程。
 #    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
-#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆 + 不/唔/no
-#                       預覽強制即時修改）與直出攔截引擎。
-#    - PART 5A/5B/5C/6：前端自適應深色網頁（固定 app-shell 闊度、氣泡等寬對齊與粗體渲染、頂列本月統計/日程/庫存/
-#                       TO-DO、採購含入庫模板、彈窗動態日期標題、極簡 To do... 輸入框、今日暖焦糖高亮、本地10條記憶）。
-#    - PART 6/6      ：OPS 圖示動態生成、PWA Manifest、Flask 路由（含忠實不腦補＋防503保底 TO-DO 新增與永久
-#                       Tick/Untick 追加接口）與伺服器啟動入口。
+#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆 + 編號預覽
+#                       1.2.3. 與不/唔/no指定編號修改）與直出攔截引擎。
+#    - PART 5A/5B/5C/6：前端自適應雙主題網頁（全白無Logo啟動、電腦白底黑字/手機黑底白字精準切換、內嵌無彈窗
+#                       To-Do分頁視圖、頂列本月統計/日程/庫存/To-Do、採購含入庫模板、氣泡等寬對齊與粗體渲染）。
+#    - PART 6/6      ：OPS 圖示動態生成、純白 PWA Manifest、Flask 路由（含無日期To-Do支援、/api/cf_todo_edit修改、
+#                       防503保底 TO-DO 新增與永久 Tick/Untick 追加接口）與伺服器啟動入口。
 #
 # 二、AI 模型與效能紀律
 # ------------------------------------------------------------------------------
@@ -38,20 +39,21 @@
 #      「更新庫存」（直接設定最新盤點總數並計算差額）。
 #    - 頂部「📦 庫存」掣直出最新存貨清單，自動計算全半形寬度補齊空格並以「 | 」垂直對齊：
 #      「2000火發熱線  2條 | 枱13 | 2026年12月3日」。
-# 4. 預覽即時修改（PENDING_ACTIONS）：
-#    - 在待確認預覽狀態下，凡輸入帶有「不 / 唔 / no / 改 / 刪 / 除 / 走」等字眼的修改指令（如「不用入庫」、
-#      「no inventory」、「唔要日程」），系統自動識別為修改上一張預覽並重新呈現預覽卡片，絕不誤判為查詢。
-# 5. TO-DO（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
-#    - 欄位：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
-#    - 忠實照錄與防 503 保底：嚴格忠實記錄用戶明確寫出的事項，絕不自行腦補延伸未提及的步驟；
-#      若遇 AI 503 高負載或超時，自動降級使用本地香港日曆補齊今日日期與星期秒存，確保零失敗彈窗。
-#    - 精準日曆對照與視覺高亮：後端直接生成未來 7 日精準日曆對照表（杜絕星期算錯），統一格式化為兩位數日期
-#      「XX號 星期幾 事項」（如「02號 星期三 掉單」、「03號 星期四 通知水吧關冰粒機」），前端以固定 96px
-#      等寬欄位垂直對齊；今日未完成事項套用暖焦糖深棕底（#2a1808）＋琥珀金邊框（#d97706）＋亮奶油金日期高亮。
-#    - 永久狀態保存（Append-Only 合併）：每次 Tick / Untick 透過 action: "append" 追加最新狀態列，讀取時以
-#      同一事項（due|task）最後一筆狀態為準，免改 GAS 即可跨重整永久保存；徹底過濾標題列並設上限最多 30 條。
-#    - 互動操作：頂列第四位「📌 TO-DO」打開彈窗（標題動態顯示「📌 To-Do YYYY-M-D」），內建極簡「To do...」
-#      輸入框與「➕ 新增」掣；每項支援雙向點擊切換 Tick（⬜ → ✅ done）與 Untick（✅ → ⬜ todo）。
+# 4. 編號預覽修改 & 已入表 #列號 區間查詢與修改/刪除（PART 1C/6）：
+#    - 待確認預覽每項帶「1. 2. 3.」編號，支援「改 1 費用 500」、「刪 2」或帶「不 / 唔 / no / 改 / 刪」修改預覽。
+#    - 正式入表時自動回報寫入的試算表列號（如 `Maintenance #48`）。
+#    - 零 AI 消耗直接調閱：`Maintenance #40-#50`、`Purchasing #25`、`查紀錄`。
+#    - 精準修改/刪除已入表資料：`改 Maintenance #48 費用 500`、`刪 Purchasing #25`（透過 GAS update / delete 執行）。
+# 5. TO-DO 內嵌式隨手時間軸清單（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
+#    - 欄位：[執行時間(YYYY-MM-DD HH:MM 或空字串), 事項內容, 狀態(todo/done/deleted), 建立時間]
+#    - 無彈窗內嵌分頁視圖（#todoView）：點擊頂列「📌 To-Do」直接在主畫面切換顯示，不彈窗遮擋；
+#      標題動態顯示「📌 To-Do YYYY-M-D」，內建極簡「To do...」輸入框與「➕ 新增」掣。
+#    - 無日期無限期支援與忠實照錄：若輸入沒有提及任何日期、星期或時間（如「掉單」、「洗冷氣」），due 留空且
+#      不強加日期，直接原汁原味顯示文字；若有提及日期／星期，則嚴格對照未來 7 日精準日曆格式化為
+#      「XX號 星期幾 事項」（前端以固定 96px 等寬欄位垂直對齊，今日未完成事項套用暖焦糖高亮）；絕不腦補延伸，
+#      若遇 AI 503 高負載或超時自動降級本地日曆保底。
+#    - 修改與永久狀態保存：每條右側配置「✏️」修改按鈕（/api/cf_todo_edit 標記舊項 deleted 並寫入新項）；
+#      每次 Tick / Untick 透過 action: "append" 追加最新狀態列，免改 GAS 即可跨重整永久保存；上限最多 30 條。
 # 6. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
 # 7. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
 #    （無誤入主日曆 Fallback），支援自然語言新增、更改日期時間、取消日程；「📅 日程」按鈕直出未來 7 日
@@ -59,9 +61,9 @@
 # 8. 本月統計固定格式        ：千分位逗號＋金額右對齊垂直排列，「**維修 :**」與「**採購 :**」粗體顯示：
 #    「維修 : $   750 / 採購 : $ 1,584 / --------------- / 合共 : $ 2,334」及各部門明細（水吧 1次 共 $ 500）。
 # 9. 前端 UI/UX 與互動體驗   ：
-#    - 固定 .app-shell（100dvh 貼齊手機螢幕，平板/桌面居中 960px 邊框），統一焦糖琥珀色（#9a5b13）與
-#      深色主題欄（#1e293b），簡化開場白「🏢 Ops 已就緒」。
-#    - 頂部查詢列：📊 本月統計、📅 日程、📦 庫存、📌 TO-DO（四等分滿版）。
+#    - 雙平台雙主題自適應：啟動與 manifest 採用純白背景（#ffffff，移除置中 Logo 閃屏）；透過 hover/pointer 與
+#      maxTouchPoints 精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機保持深色黑底白字。
+#    - 頂部查詢列：📊 本月統計、📅 日程、📦 庫存、📌 To-Do（四等分滿版）。
 #    - 底部操作列（緊貼輸入框上方）：📷（上傳單據相片）、🔧 維修、🛒 採購、✅ 確認、🗑️ 取消。
 #    - 最底純文字輸入列：輸入框與發送掣，保留最大打字空間（支援直接拍單據/報價單解析入表）。
 #    - 本地記憶與氣泡複製：透過 localStorage["cf_recent_msgs"] 本地記憶並還原最近 10 條對話氣泡防重複輸入；
@@ -73,6 +75,7 @@
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
 # ==============================================================================
+
 
 
 
@@ -301,6 +304,117 @@ def apply_inventory_ops(inv_ops, cur_date):
 
 
 
+
+# === [PART 1C/6] START ===
+# 功能：OPS 試算表 #列號 區間查詢（如 Maintenance #40-#50）與已入表紀錄精準修改/刪除引擎
+OPS_ALIASES = {
+    "maintenance": "Maintenance", "維修": "Maintenance",
+    "purchasing": "Purchasing", "採購": "Purchasing",
+    "inventory": "Inventory", "庫存": "Inventory", "存貨": "Inventory",
+}
+
+def _resolve_ops_sheet(raw_name):
+    return OPS_ALIASES.get(str(raw_name or "").strip().lower(), "")
+
+def write_rows_with_tag(sheet, rows):
+    if not rows:
+        return True, ""
+    _, existing = fetch_sheet(sheet)
+    start_r = len(existing or []) + 1
+    ok = write_rows(sheet, rows)
+    if not ok:
+        return False, ""
+    end_r = start_r + len(rows) - 1
+    tag = f"{sheet} #{start_r}" if len(rows) == 1 else f"{sheet} #{start_r}-#{end_r}"
+    return True, tag
+
+def _gas_ops_row(sheet_title, payload):
+    with WRITE_LOCK:
+        try:
+            body = {"sheet": sheet_title}
+            body.update(payload)
+            res = requests.post(GAS_WEBAPP_URL, json=body, timeout=15)
+            d = res.json() if res.status_code == 200 else {}
+            if d.get("ok"):
+                return True, ""
+            return False, d.get("error") or f"HTTP {res.status_code}"
+        except Exception as ex:
+            return False, str(ex)
+
+def handle_ops_range_query(history, clean_txt):
+    low = clean_txt.strip().lower()
+    if low in ("查紀錄", "最近紀錄", "查編號"):
+        out = ["📑 最近已入表紀錄（可用 `改 分頁 #列號 內容` 修改）："]
+        for s_title in ("Maintenance", "Purchasing", "Inventory"):
+            rows = history.get(s_title) or []
+            start_i = max(2, len(rows) - 2)
+            for idx in range(start_i, len(rows) + 1):
+                r = rows[idx - 1]
+                if isinstance(r, list) and any(str(x).strip() for x in r):
+                    disp = [norm_date(col(r, 0))] + [str(x).strip() for x in r[1:]]
+                    out.append(f"• [{s_title} #{idx}] " + " | ".join(x for x in disp if x))
+        return "\n".join(out) if len(out) > 1 else "📭 目前尚無已入表紀錄。"
+
+    m = re.match(r"^(maintenance|purchasing|inventory|維修|採購|庫存|存貨)\s*#?(\d+)(?:\s*[-~至到]\s*#?(\d+))?\$", low)
+    if not m:
+        return None
+    s_title = _resolve_ops_sheet(m.group(1))
+    r1, r2 = int(m.group(2)), int(m.group(3) or m.group(2))
+    if r1 > r2:
+        r1, r2 = r2, r1
+    r2 = min(r2, r1 + 49)
+    rows = history.get(s_title) or []
+    if r1 < 1 or r1 > len(rows):
+        return f"⚠️ `{s_title}` 目前共有 {len(rows)} 列，找不到 `#{r1}`。"
+    end_idx = min(r2, len(rows))
+    lines = [f"📑 **{s_title} #{r1}" + (f"-#{end_idx}**" if end_idx > r1 else "**") + "："]
+    for idx in range(r1, end_idx + 1):
+        r = rows[idx - 1]
+        disp = [norm_date(col(r, 0))] + [str(x).strip() for x in r[1:]]
+        lines.append(f"• `#{idx}` | " + " | ".join(disp))
+    return "\n".join(lines)
+
+def handle_ops_edit_or_delete(history, clean_txt):
+    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s+(maintenance|purchasing|inventory|維修|採購|庫存|存貨)\s*#?(\d+)\s*(.*)\$", clean_txt.strip(), flags=re.I)
+    if not m:
+        return None
+    op, s_title, row_idx, edit_spec = m.group(1).lower(), _resolve_ops_sheet(m.group(2)), int(m.group(3)), (m.group(4) or "").strip()
+    rows = history.get(s_title) or []
+    if row_idx < 2 or row_idx > len(rows):
+        return f"⚠️ `{s_title}` 第 `#{row_idx}` 列不存在或為標題列（有效範圍 `#2`–`#{len(rows)}`）。"
+    old_row = [norm_date(col(rows[row_idx - 1], 0))] + [str(x).strip() for x in rows[row_idx - 1][1:]]
+
+    if op in ("刪", "刪除", "del", "delete"):
+        ok, err = _gas_ops_row(s_title, {"action": "delete", "row_index": row_idx})
+        return f"🗑️ 已從 **{s_title}** 刪除 `#{row_idx}`（原內容：{' | '.join(old_row)}）！" if ok else f"⚠️ 刪除失敗：{err}"
+
+    if not edit_spec:
+        return f"⚠️ 請在 `#{row_idx}` 後面寫明要修改的內容，例如：`改 {s_title} #{row_idx} 費用 500`"
+
+    sys_p = (
+        f"你係 Google Sheets 單列精準修改器。分頁名稱：`{s_title}`，列號：`#{row_idx}`。\n"
+        f"原始列資料（必須保持完全相同的欄位長度 {len(old_row)} 欄）：{json.dumps(old_row, ensure_ascii=False)}\n"
+        f"用戶修改指令：{edit_spec}\n"
+        "規則：只修改用戶要求更改的欄位，其餘欄位原封不動保留；若是 Purchasing 修改單價或數量，同步重算總金額；"
+        '嚴格輸出純 JSON：{"new_row": ["欄1", "欄2", ...]}。'
+    )
+    try:
+        res = call_ai(sys_p, "嚴格輸出純JSON", None, as_json=True)
+        new_row = res.get("new_row")
+        if not isinstance(new_row, list) or len(new_row) != len(old_row):
+            return "⚠️ 解析修改欄位失敗，請寫更具體（例如「費用改為 500」或「項目改為 換燈管」）。"
+        ok, err = _gas_ops_row(s_title, {"action": "update", "row_index": row_idx, "row": new_row})
+        if not ok:
+            return f"⚠️ 更新試算表失敗：{err}"
+        return f"✅ 已更新 **{s_title} #{row_idx}**：\n• 原：{' | '.join(str(x) for x in old_row)}\n• 新：{' | '.join(str(x) for x in new_row)}"
+    except Exception as ex:
+        return f"⚠️ 修改失敗：{str(ex)}"
+# === [PART 1C/6] END ===
+
+
+
+
+
 # === [PART 2/6] START ===
 # 功能：過去365日明細修剪、關鍵字搜尋、本月統計（千分位逗號與金額右對齊格式）與未來7日共用日程格式化引擎
 def get_all_history_trimmed(history, cur_date):
@@ -502,7 +616,7 @@ def call_ai(prompt_text, sys_prompt, img_b64_list=None, as_json=True):
 
 
 # === [PART 4/6] START ===
-# 功能：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動 + 日曆 + 不/唔/no預覽強制修改）與直出攔截引擎
+# 功能：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄 + 日曆 + 編號預覽與#列號區間修改）與直出攔截引擎
 CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、Inventory 庫存與共用 Google Calendar）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "inv_ops": [{"mode": "add 或 sub 或 set", "item": "項目名稱", "qty": 數量純數字, "unit": "單位如條/盒/支/包/個", "loc": "位置(無填則留空字串)"}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "reply": ""}
 規則：
@@ -523,15 +637,21 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
     ts_full = f"{cur_date} {cur_time}"
     clean_cmd = text.strip().lower()
 
-    if clean_cmd in ["ok", "確認", "好", "入表", "yes"]:
+    if clean_cmd in ["ok", "confirm", "確認", "好", "入表", "yes"]:
         pending = PENDING_ACTIONS.pop(user_id, None)
         if not pending: return "目前沒有待確認的公司紀錄、庫存或日程。"
-        ok_w = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending.get("writes", []) if w.get("sheet") and w.get("rows"))
+        tags, ok_w = [], True
+        for w in pending.get("writes", []):
+            if w.get("sheet") and w.get("rows"):
+                ok_one, tag_one = write_rows_with_tag(w.get("sheet"), w.get("rows", []))
+                if not ok_one: ok_w = False
+                elif tag_one: tags.append(tag_one)
         ok_i = apply_inventory_ops(pending.get("inv_ops", []), cur_date)
         cal_res = [exec_cal_action(c) for c in pending.get("cal_ops", [])]
         ok_c = all(x[0] for x in cal_res)
         err_c = "; ".join(x[1] for x in cal_res if not x[0])
-        rep = "✅ 已正式寫入 CF record / 更新庫存 / 同步日曆！" if (ok_w and ok_i and ok_c) else f"⚠️ 寫入失敗：{err_c or '試算表連線異常'}"
+        tag_str = f"（{'、'.join(tags)}）" if tags else ""
+        rep = f"✅ 已正式寫入 CF record{tag_str} / 更新庫存 / 同步日曆！" if (ok_w and ok_i and ok_c) else f"⚠️ 寫入失敗：{err_c or '試算表連線異常'}"
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 
@@ -542,6 +662,16 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         return rep
 
     history = read_all_sheets()
+    range_rep = handle_ops_range_query(history, text)
+    if range_rep is not None:
+        push_ops_log("u", text, ts_full); push_ops_log("b", range_rep, ts_full)
+        return range_rep
+
+    edit_row_rep = handle_ops_edit_or_delete(history, text)
+    if edit_row_rep is not None:
+        push_ops_log("u", text, ts_full); push_ops_log("b", edit_row_rep, ts_full)
+        return edit_row_rep
+
     stats = compute_cf_stats(history, cur_date)
     if clean_cmd in ["本月統計", "統計", "本月開支"]:
         rep = stats["summary_txt"]
@@ -558,8 +688,14 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
     inv_state = get_inventory_state()
     prev_pending = PENDING_ACTIONS.get(user_id)
-    is_edit_pending = bool(prev_pending) and any(k in clean_cmd for k in ("不", "唔", "no", "改", "刪", "除", "走"))
-    edit_hint = "【強制指令】：用戶正在修改「待確認上文」中的預覽（包含不/唔/no/改/刪），請將 intent 設為 record，直接基於待確認上文刪改對應項目並完整保留其餘項目後輸出純 JSON。\n" if is_edit_pending else ""
+    is_edit_pending = bool(prev_pending) and (
+        any(k in clean_cmd for k in ("不", "唔", "no", "改", "刪", "除", "走"))
+        or bool(re.match(r"^[1-9]\d*\s*", text.strip()))
+    )
+    edit_hint = (
+        "【強制指令】：用戶正在修改「待確認上文」中的預覽（包含不/唔/no/改/刪或指定編號 1, 2...），"
+        "請將 intent 設為 record，直接基於待確認上文刪改對應編號項目並完整保留其餘項目後輸出純 JSON。\n"
+    ) if is_edit_pending else ""
 
     prompt = f"香港時間：{ts_full} ({hk_now.strftime('%A')})\n現有庫存狀態：{json.dumps(inv_state, ensure_ascii=False)}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n未來30日現有日程：{json.dumps(history.get('Calendar', []), ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(search_history_records(history, text), ensure_ascii=False)}\n過去365日完整明細：{json.dumps(get_all_history_trimmed(history, cur_date), ensure_ascii=False)}\n最近對話上下文：\n{get_recent_ops_chat(history.get('ops_logs', []))}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n{edit_hint}用戶輸入：{text}"
     res = call_ai(prompt, CF_PROMPT, img_b64_list, as_json=True)
@@ -572,19 +708,25 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         rep = f"⚠️ 請先補充以下資料再執行：**{ '、'.join(res.get('missing')) }**"
     elif writes or inv_ops or cal_ops:
         PENDING_ACTIONS[user_id] = {"writes": writes, "inv_ops": inv_ops, "cal_ops": cal_ops}
-        pretty = [f"• [{w.get('sheet','')}] " + " | ".join(str(x) for x in r) for w in writes for r in w.get("rows", [])]
+        pretty, idx = [], 1
+        for w in writes:
+            for r in w.get("rows", []):
+                pretty.append(f"{idx}. [{w.get('sheet','')}] " + " | ".join(str(x) for x in r))
+                idx += 1
         for iv in inv_ops:
             m_tag = {"add": "入庫", "sub": "出庫", "set": "更新庫存"}.get(iv.get("mode", "add"), "庫存")
             q_v = parse_num(iv.get("qty", 0))
             q_s = int(q_v) if q_v == int(q_v) else q_v
             u_s = str(iv.get("unit", "")).strip()
             l_s = f" | 位置:{iv.get('loc')}" if iv.get("loc") else ""
-            pretty.append(f"• [Inventory-{m_tag}] {iv.get('item','')} | {q_s}{u_s}{l_s}")
+            pretty.append(f"{idx}. [Inventory-{m_tag}] {iv.get('item','')} | {q_s}{u_s}{l_s}")
+            idx += 1
         for c in cal_ops:
             tag = "🗑️ 刪除日程" if c.get("delete") else ("🔄 更改日程" if c.get("action") == "cal_update" else "📅 新增日程")
             t_disp = c.get("start", "")[:10] if c.get("all_day") else c.get("start", "")[:16].replace("T", " ")
-            pretty.append(f"• [{tag}] {t_disp} | {c.get('title','')}")
-        rep = "📋 **預覽確認（回覆 `ok` 執行 / `取消`）：**\n" + "\n".join(pretty)
+            pretty.append(f"{idx}. [{tag}] {t_disp} | {c.get('title','')}")
+            idx += 1
+        rep = "📋 **預覽確認（回覆 `ok` 執行，或輸入編號修改如 `改 1 費用 500`）：**\n" + "\n".join(pretty)
     else:
         rep = res.get("reply") or "⚠️ 無法識別內容，請補充細節。"
 
@@ -596,68 +738,84 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 
-
 # === [PART 5A/6] START ===
-# 功能：前端自適應深色網頁結構與CSS（頂列本月統計/日程/庫存/TO-DO四掣、氣泡等寬對齊支援與TO-DO垂直對齊清單）
+# 功能：前端自適應雙主題網頁（全白無Logo啟動、電腦白底黑字/手機黑底白字、內嵌無彈窗To-Do分頁視圖）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#1e293b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Ops">
-<link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><title>Ops</title><style>
+<meta name="theme-color" content="#ffffff"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="Ops">
+<link rel="icon" type="image/png" href="/icon.png"><link rel="manifest" href="/manifest.json">
+<script>if(window.matchMedia("(hover: hover) and (pointer: fine)").matches || navigator.maxTouchPoints===0){document.documentElement.classList.add("is-pc");}</script>
+<title>Ops</title><style>
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#090d16;color:#f8fafc;display:flex;justify-content:center}
+html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#ffffff;color:#f8fafc;display:flex;justify-content:center}
 .app-shell{width:100%;max-width:960px;height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b}
 .top-bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:8px 10px;background:#1e293b;border-bottom:1px solid #334155;z-index:10}
-#chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
+#chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px;background:#0f172a}
 .msg{max-width:92%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:14.5px;font-family:"PingFang HK","Noto Sans CJK TC","Microsoft JhengHei",monospace;font-variant-numeric:tabular-nums;word-break:break-word;overflow-wrap:anywhere;cursor:pointer}
-.u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
+.u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;color:#f8fafc;border:1px solid #334155}
 .ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px;font-family:-apple-system,sans-serif}
 .bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:7px 10px 4px;background:#1e293b;border-top:1px solid #334155;align-items:center}
-.chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:none;padding:0 4px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+.chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:1px solid transparent;padding:0 4px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
 .chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
+.chip.active-td{background:#d97706;color:#ffffff;border:1px solid #fbbf24;box-shadow:0 0 0 2px rgba(217,119,6,.35)}
 .ico-btn{height:34px;padding:0 12px;font-size:17px;cursor:pointer;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:999px;color:#fff}
 .inp{flex-shrink:0;width:100%;display:flex;gap:8px;padding:4px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
 input[type=text]{flex:1;min-width:0;height:40px;padding:0 14px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
 button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 18px;border-radius:999px;font-weight:600;cursor:pointer}
-.modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:16px}
-.modal{width:100%;max-width:480px;max-height:84dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
-.modal-hd{padding:12px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
-.td-add-box{padding:10px 14px;border-bottom:1px solid #334155;display:flex;gap:8px;background:#0f172a}
-.modal-bd{padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.td-hd{padding:12px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px;flex-shrink:0}
+.td-add-box{padding:10px 14px;border-bottom:1px solid #334155;display:flex;gap:8px;background:#0f172a;flex-shrink:0}
+.td-bd{flex:1;padding:12px 14px calc(16px + env(safe-area-inset-bottom));overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 .td-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:11px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;font-variant-numeric:tabular-nums}
 .td-item.today{background:#2a1808;border-color:#d97706}
 .td-chk{font-size:19px;line-height:1;flex-shrink:0}
 .td-prefix{width:96px;flex-shrink:0;font-size:15px;font-weight:600;color:#fbbf24;white-space:nowrap}
 .td-item.today .td-prefix{color:#fde68a}
 .td-title{flex:1;min-width:0;font-size:15px;font-weight:600;color:#f8fafc;word-break:break-word}
+.td-edit{background:transparent;border:1px solid #475569;color:#cbd5e1;border-radius:8px;padding:4px 8px;font-size:13px;cursor:pointer;flex-shrink:0}
 .td-item.done{opacity:.45;text-decoration:line-through}
+html.is-pc,html.is-pc body{background:#f1f5f9 !important;color:#0f172a !important}
+html.is-pc .app-shell{background:#ffffff !important;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0}
+html.is-pc .top-bar,html.is-pc .bar,html.is-pc .inp{background:#f8fafc !important;border-color:#e2e8f0 !important}
+html.is-pc #chat,html.is-pc #todoView{background:#ffffff !important;color:#0f172a !important}
+html.is-pc .chip{background:#e2e8f0 !important;color:#0f172a !important}
+html.is-pc .chip.ok{background:#9a5b13 !important;color:#fef3c7 !important}
+html.is-pc .chip.active-td{background:#d97706 !important;color:#ffffff !important}
+html.is-pc .ico-btn,html.is-pc input[type=text]{background:#ffffff !important;color:#0f172a !important;border-color:#cbd5e1 !important}
+html.is-pc .u{background:#fef3c7 !important;color:#78350f !important;border-color:#f59e0b !important}
+html.is-pc .b{background:#f1f5f9 !important;color:#0f172a !important;border-color:#e2e8f0 !important}
+html.is-pc .td-hd,html.is-pc .td-add-box{background:#f8fafc !important;border-color:#e2e8f0 !important}
+html.is-pc .td-item{background:#f8fafc !important;border-color:#cbd5e1 !important}
+html.is-pc .td-title{color:#0f172a !important}
+html.is-pc .td-item.today{background:#fffbeb !important;border-color:#d97706 !important}
+html.is-pc .td-prefix{color:#b45309 !important}
+html.is-pc .td-item.today .td-prefix{color:#9a5b13 !important}
+html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
 </style></head><body><div class="app-shell">
 <div class="top-bar">
   <button class="chip ok" onclick="quick('本月統計')">📊 本月統計</button>
   <button class="chip ok" onclick="quick('日程')">📅 日程</button>
   <button class="chip ok" onclick="quick('庫存')">📦 庫存</button>
-  <button class="chip ok" onclick="openTodoModal()">📌 TO-DO</button>
+  <button class="chip ok" id="tdTabBtn" onclick="toggleTodoView()">📌 To-Do</button>
 </div>
 <div id="chat"></div>
-<div class="bar">
+<div id="todoView" style="display:none;flex:1;min-height:0;flex-direction:column;overflow:hidden">
+  <div class="td-hd"><span id="todoHdTitle">📌 To-Do</span></div>
+  <div class="td-add-box">
+    <input type="text" id="tdInp" placeholder="To do..." onkeydown="if(event.key==='Enter')addTodoInModal()">
+    <button class="send" id="tdAddBtn" onclick="addTodoInModal()">➕ 新增</button>
+  </div>
+  <div class="td-bd" id="todoList">⏳ 載入中...</div>
+</div>
+<div class="bar" id="actBar">
   <label class="ico-btn" title="上傳單據相片">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
   <button class="chip" onclick="fillTpl('m')">🔧 維修</button>
   <button class="chip" onclick="fillTpl('p')">🛒 採購</button>
   <button class="chip ok" onclick="quick('ok')">✅ 確認</button>
   <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
 </div>
-<div class="inp">
+<div class="inp" id="inpBar">
   <input type="text" id="txt" placeholder="輸入維修、採購、庫存或日程..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
   <button class="send" onclick="sendMsg('chat')">發送</button>
 </div>
-</div>
-<div class="modal-bg" id="todoModal" onclick="if(event.target===this)closeTodoModal()">
-  <div class="modal">
-    <div class="modal-hd"><span>📌 TO-DO</span><button class="ico-btn" style="height:28px;padding:0 10px;font-size:13px" onclick="closeTodoModal()">✕</button></div>
-    <div class="td-add-box">
-      <input type="text" id="tdInp" placeholder="To do..." onkeydown="if(event.key==='Enter')addTodoInModal()">
-      <button class="send" id="tdAddBtn" onclick="addTodoInModal()">➕ 新增</button>
-    </div>
-    <div class="modal-bd" id="todoList">⏳ 載入中...</div>
-  </div>
 </div>
 """
 # === [PART 5A/6] END ===
@@ -667,98 +825,143 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 
 
 
-# === [PART 5B/9] START ===
-# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：區分買食材與進食、不/唔/no預覽修改自動重算金額、五大查詢直出）
-def process_message(user_id, text, imgs, proj):
-    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
-    ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
-    clean_txt = (text or "").strip()
-    proj = proj or {"id": "record", "name": "📝 Record", "mode": "record", "persona": ""}
-    mode = proj.get("mode", "record")
-    pid = proj.get("id", "record")
 
-    if pid == "ocr" or mode == "ocr":
-        return handle_ocr_mode(clean_txt, imgs or [], ts_str)
-
-    sh = get_sheet()
-
-    if mode != "record":
-        return handle_consultant_mode(sh, clean_txt, imgs or [], proj, ts_str)
-
-    low_cmd = clean_txt.lower()
-    if low_cmd in ("ok", "confirm", "確認", "好", "係", "入表"):
-        pending = PENDING_RECORDS.pop(user_id, None)
-        if not pending:
-            return "⚠️ 目前沒有待確認的預覽紀錄。"
-        summary = commit_pending_to_sheets(sh, pending, hk_now)
-        return f"✅ 已成功寫入 Google Sheets（{summary}）！"
-
-    if clean_txt in ("取消", "cancel", "Cancel", "唔要", "算"):
-        PENDING_RECORDS.pop(user_id, None)
-        return "🗑️ 已取消剛才的預覽紀錄。"
-
-    if low_cmd in ("diet", "進度分析") or ("蛋白質" in clean_txt and ("缺口" in clean_txt or "進度" in clean_txt or "analysis" in low_cmd)):
-        return handle_daily_analysis(sh)
-    if low_cmd in ("body", "查體脂", "查體重", "查身體"):
-        return handle_body_query(sh)
-    if low_cmd in ("expense", "查消費", "本月開支"):
-        return handle_expense_query(sh, hk_now)
-    if low_cmd in ("skin", "查護膚"):
-        return handle_skin_query(sh, hk_now)
-    if "存貨" in clean_txt or "inventory" in low_cmd:
-        return handle_inventory_query(sh)
-
-    prev_pending = PENDING_RECORDS.get(user_id)
-    is_edit_pending = bool(prev_pending) and any(k in low_cmd for k in ("不", "唔", "no", "改", "刪", "除", "走"))
-    prev_ctx = (
-        f"\n【上一筆待確認預覽（用戶正在修改此預覽，特別是包含「不/唔/no/刪/改」等字眼時，必須直接在此 JSON 上刪改對應項目後完整輸出，絕不可清空其他未要求刪除的項目！）】：\n"
-        f"{json.dumps(prev_pending, ensure_ascii=False)}\n"
-    ) if prev_pending else ""
-    if is_edit_pending:
-        prev_ctx += (
-            "【強制指令】：用戶明確要求修改上述待確認預覽（例如「不用入intake」、「改單價53.1」等）：\n"
-            "1. 被否決的類別設為 []，完整保留其餘項目。\n"
-            "2. 若修改了 accounting 的「單價（unit_price）」或「數量（qty）」，必須自動重新計算 total = qty * unit_price（例如 qty=2, unit_price=53.1，則 total 必須更新為 106.2）；若直接修改「總計（total）」，則重算 unit_price = total / qty。\n"
-        )
-
-    prompt = (
-        "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物/體脂磅/護膚/皮膚特寫圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
-        "{\n"
-        '  "intake": [{"item": "食物/飲品/補充品名", "portion": "份量如200g/2粒/500ml/1份", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字}],\n'
-        '  "accounting": [{"category": "食/衣/住/行/娛樂/醫療/其他", "item": "消費項目", "qty": 數量數字(預設1), "unit_price": 單價數字, "total": 總金額數字, "payment": "付款方式如八達通/Red/TB/Earn more/現金(無提及則留空字串)"}],\n'
-        '  "medical": [{"category": "Body Measurement/Vital Signs/Lab Result", "item": "指標名稱如體重/心率/BMI/血壓/體脂率", "value": "帶單位數值如56.3kg或90次/分或22.6"}],\n'
-        '  "skincare": [{"period": "早或晚(無提及則留空字串)", "products": "使用的護膚品/面膜名稱(無則留空字串)", "device_mode": "使用的美容儀及模式(無則留空字串)", "condition": "皮膚狀況重點摘要(例如雙頰微紅、T字位略油、毛孔粗大、乾燥脫皮、暗粒等；無則留空字串)"}],\n'
-        '  "inventory": [{"item": "物品名稱", "delta": 變動總數量數字, "unit": "最小使用單位如粒/片/支/包/罐/個(無提及則留空字串)"}]\n'
-        "}\n"
-        "【嚴格規則】\n"
-        "1. 買食材 vs 進食區分規則（極重要！）：\n"
-        "   - 凡用戶是「買食材/買食品/超市購物/收據記帳」（例如帶有價格 $、單價/總計、付款方式、[accounting]、或說「買了、超市、收據」），即使項目是食物或飲品，也**只記在 accounting，intake 必須為空陣列 []**！\n"
-        "   - 只有當用戶明確表示「吃了、飲了、早餐/午餐/晚餐/下午茶/宵夜、進食、食咗」或純列出餐點而無價格時，才放入 intake。\n"
-        "   - 若用戶回覆帶有「不/唔/no/改」（如「不用入intake」、「改單價53.1」），請直接修改上一筆待確認預覽的 JSON，並自動重算單價與總計。\n"
-        "2. intake 營養估算規則：凡有實際進食食物或飲品，必須根據香港常見餐飲份量主動合理估算 protein（克）、iron（毫克）、water（毫升，湯水/飲品估算水量，固體食物填0）與 kcal（卡路里），不可全填 0；純維他命補充品無熱量則可填 0。\n"
-        "3. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他；單價與數量明確時，total 必須等於 qty * unit_price。\n"
-        "4. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
-        "5. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare；若為皮膚特寫相片，請用簡潔客觀的繁體中文重點描述膚況（如泛紅位置、出油度、乾燥脫皮、暗粒痘印、光澤感等）填入 condition。\n"
-        "6. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶輸入帶包裝乘法（如「30粒x10」或「每盒30粒入庫10盒」），必須自動計算總數 delta（如 300）並提取最小單位 unit（如「粒」）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
-        "7. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
-        "8. 若無該類別紀錄，回傳空陣列 []。"
-        f"{prev_ctx}"
-    )
-# === [PART 5B/9] END ===
-
-
-
+# === [PART 5B/6] START ===
+# 功能：前端JS引擎（A段：本地最後10條記憶、粗體渲染與靜音複製、內嵌To-Do切換、編輯按鈕與雙向勾選）
+HTML_JS_1 = """<script>
+let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
+if(pin) localStorage.setItem("cf_pin", pin);
+let savedMsgs = [];
+let inTodoView = false;
+try { savedMsgs = JSON.parse(localStorage.getItem("cf_recent_msgs") || "[]"); } catch(e) { savedMsgs = []; }
+function saveLocalMsgs(){ try { localStorage.setItem("cf_recent_msgs", JSON.stringify(savedMsgs.slice(-10))); } catch(e) {} }
+function copySilent(txt, onDone){
+  if(!txt) return;
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(()=>{if(onDone)onDone();}).catch(()=>{let ta=document.createElement("textarea");ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand("copy");document.body.removeChild(ta);if(onDone)onDone();});
+  } else { let ta=document.createElement("textarea");ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand("copy");document.body.removeChild(ta);if(onDone)onDone(); }
+}
+async function checkAuth(){try{let r=await fetch("/api/cf_dash?pin="+encodeURIComponent(pin||""));if(r.status===401){localStorage.removeItem("cf_pin");alert("PIN 錯誤");location.reload();}}catch(e){}}
+function nowHM(){let d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");}
+function getTodayPrefix(){let d=new Date();return String(d.getDate()).padStart(2,"0")+"號";}
+function getTodayYMD(){let d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function fmtBoldHtml(t){
+  let esc=String(t||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  return esc.replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
+}
+function addMsg(t,cls,tmStr){
+  let d=document.createElement("div");d.className="msg "+cls;d.title="輕點複製內容";
+  let body=document.createElement("div");
+  body.innerHTML=fmtBoldHtml(t);
+  let origT=tmStr||nowHM();
+  let s=document.createElement("span");s.className="ts";s.innerText=origT;
+  d.onclick=()=>{let sel=window.getSelection?window.getSelection().toString():"";if(sel)return;copySilent(body.innerText,()=>{s.innerText="✅ 已複製";s.style.opacity="1";setTimeout(()=>{s.innerText=origT;s.style.opacity=".65";},1200);});};
+  d.appendChild(body);d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return body;
+}
+function showChatView(){
+  inTodoView = false;
+  document.getElementById("todoView").style.display = "none";
+  document.getElementById("chat").style.display = "flex";
+  document.getElementById("actBar").style.display = "flex";
+  document.getElementById("inpBar").style.display = "flex";
+  let btn = document.getElementById("tdTabBtn");
+  if(btn) btn.classList.remove("active-td");
+}
+function toggleTodoView(){
+  if(inTodoView){ showChatView(); return; }
+  inTodoView = true;
+  document.getElementById("chat").style.display = "none";
+  document.getElementById("actBar").style.display = "none";
+  document.getElementById("inpBar").style.display = "none";
+  document.getElementById("todoView").style.display = "flex";
+  let btn = document.getElementById("tdTabBtn");
+  if(btn) btn.classList.add("active-td");
+  openTodoModal();
+}
+function splitTodoDisplay(raw){
+  let s=String(raw||"").trim().replace(/^(\d)號/, "0$1號");
+  let m=s.match(/^(\d{2}號\s*星期[一二三四五六日天])\s*(.*)$/);
+  if(m) return {prefix: m[1].replace(/\s+/g, " "), title: m[2] || ""};
+  return {prefix: "", title: s};
+}
+function renderTodoItems(list){
+  let box=document.getElementById("todoList");
+  if(!list.length){box.innerHTML="<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>";return;}
+  box.innerHTML="";
+  let tdPref=getTodayPrefix(),tdYmd=getTodayYMD();
+  list.forEach(it=>{
+    let isDone=it.status==="done";
+    let parts=splitTodoDisplay(it.task);
+    let isToday=(parts.prefix&&parts.prefix.startsWith(tdPref))||(it.due&&String(it.due||"").startsWith(tdYmd));
+    let row=document.createElement("div");
+    row.className="td-item"+(isToday&&!isDone?" today":"")+(isDone?" done":"");
+    row.innerHTML="<div class='td-chk'>"+(isDone?"✅":"⬜")+"</div>"+(parts.prefix?"<div class='td-prefix'></div>":"")+"<div class='td-title'></div><button class='td-edit' title='修改'>✏️</button>";
+    if(parts.prefix) row.querySelector(".td-prefix").innerText=parts.prefix;
+    row.querySelector(".td-title").innerText=parts.title;
+    let editBtn=row.querySelector(".td-edit");
+    editBtn.onclick=async(e)=>{
+      e.stopPropagation();
+      let newTxt=prompt("修改待辦內容（如輸入新日期/星期會自動更新排序）：",it.task);
+      if(newTxt===null)return;
+      newTxt=newTxt.trim();
+      if(!newTxt||newTxt===it.task)return;
+      editBtn.innerText="⏳";
+      try{
+        let r=await fetch("/api/cf_todo_edit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,old_due:it.due,old_task:it.task,new_text:newTxt,status:isDone?"done":"todo",created:it.created})});
+        let d=await r.json();
+        if(!r.ok||d.error)throw new Error(d.error||"修改失敗");
+        renderTodoItems(d.todos||[]);
+      }catch(err){editBtn.innerText="✏️";alert("⚠️ "+err.message);}
+    };
+    row.onclick=async()=>{
+      isDone=!isDone;
+      row.classList.toggle("done",isDone);
+      row.classList.toggle("today",isToday&&!isDone);
+      row.querySelector(".td-chk").innerText=isDone?"✅":"⬜";
+      await fetch("/api/cf_todo_toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,row_index:it.row_index,due:it.due,task:it.task,status:isDone?"done":"todo",created:it.created})});
+    };
+    box.appendChild(row);
+  });
+}
+async function openTodoModal(){
+  let box=document.getElementById("todoList"),hd=document.getElementById("todoHdTitle");
+  let now=new Date();
+  if(hd) hd.innerText="📌 To-Do "+now.getFullYear()+"-"+(now.getMonth()+1)+"-"+now.getDate();
+  box.innerHTML="⏳ 載入中...";
+  try{
+    let r=await fetch("/api/cf_todos?pin="+encodeURIComponent(pin||""));
+    let d=await r.json();
+    renderTodoItems(d.todos||[]);
+  }catch(e){box.innerHTML="⚠️ 載入失敗："+e.message;}
+}
+async function addTodoInModal(){
+  let inp=document.getElementById("tdInp"),btn=document.getElementById("tdAddBtn"),val=inp.value.trim();
+  if(!val||btn.disabled)return;
+  btn.disabled=true;let sec=0;btn.innerText="⏳ 0s";
+  let iv=setInterval(()=>{sec++;btn.innerText="⏳ "+sec+"s";},1000);
+  try{
+    let r=await fetch("/api/cf_todo_add",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val})});
+    let d=await r.json();
+    clearInterval(iv);btn.disabled=false;btn.innerText="➕ 新增";
+    if(!r.ok||d.error)throw new Error(d.error||"新增失敗");
+    inp.value="";
+    renderTodoItems(d.todos||[]);
+  }catch(e){clearInterval(iv);btn.disabled=false;btn.innerText="➕ 新增";alert("⚠️ "+e.message);}
+}
+"""
+# === [PART 5B/6] END ===
 
 
 
 
 # === [PART 5C/6] START ===
-# 功能：前端JS引擎（B段：採購含入庫模板、圖片壓縮、發送請求即時粗體渲染與跳秒計時，並拼合完整HTML_CF）
+# 功能：前端JS引擎（B段：自動切回對話視圖、採購含入庫模板、圖片壓縮、發送請求即時粗體渲染與跳秒計時，並拼合完整HTML_CF）
 HTML_JS_2 = """
-function quick(t){document.getElementById("txt").value=t;sendMsg("chat");}
-function fillTpl(type){let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：";inp.focus();}
+function quick(t){showChatView();document.getElementById("txt").value=t;sendMsg("chat");}
+function fillTpl(type){showChatView();let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：";inp.focus();}
 function compressImg(file){return new Promise(res=>{let fr=new FileReader();fr.onload=()=>{let img=new Image();img.onload=()=>{let w=img.width,h=img.height,max=1280;if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}let cv=document.createElement("canvas");cv.width=w;cv.height=h;cv.getContext("2d").drawImage(img,0,0,w,h);res({mime:"image/jpeg",data:cv.toDataURL("image/jpeg",0.75).split(",").pop()});};img.src=fr.result;};fr.readAsDataURL(file);});}
 async function sendMsg(mode="chat"){
+  showChatView();
   let inp=document.getElementById("txt"),fileList=Array.from(document.getElementById("imgs").files).slice(0,3),val=inp.value.trim();
   if(!val&&fileList.length===0)return;
   let uShow=val||("[傳送 "+fileList.length+" 張單據/相片]"),uTm=nowHM();
@@ -787,8 +990,9 @@ HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 
 
 
+
 # === [PART 6/6] START ===
-# 功能：OPS 檔案夾 PNG 圖示動態生成、PWA Manifest、Flask 路由（含忠實不腦補＋防503保底TO-DO新增與永久Tick/Untick）
+# 功能：OPS 檔案夾 PNG 圖示動態生成、純白 PWA Manifest、Flask 路由（含無日期To-Do、/api/cf_todo_edit修改與防503保底）
 def build_ops_png():
     import zlib, struct
     w, h = 192, 192
@@ -819,6 +1023,43 @@ def check_pin(req_pin):
     expected = str(APP_PIN or "").strip()
     return (not expected) or (str(req_pin or "").strip() == expected)
 
+def _parse_ops_todos(txt, hk_now):
+    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
+    wk_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+    cal_map = []
+    for i in range(8):
+        d = hk_now + timedelta(days=i)
+        tag = "今日" if i == 0 else ("明日" if i == 1 else ("後日" if i == 2 else ""))
+        cal_map.append(f"{tag} {d.strftime('%Y-%m-%d')} = {d.day:02d}號 {wk_zh[d.weekday()]}".strip())
+    sys_p = (
+        '你係隨手待辦記錄員。嚴格遵守：\n'
+        '1. 只忠實記錄用戶明確寫出的事項，嚴禁自行腦補、延伸或拆分成未提及的步驟。\n'
+        '2. 是否有日期時間判斷（極重要！）：\n'
+        '   - 若用戶**有提及**日期、星期或時間（如「今日、聽日、今晚、星期三、5號、下晝」），必須對照「未來7日精準日曆」換算，task 統一為兩位數日期「XX號 星期幾 事項」，due 填「YYYY-MM-DD HH:MM」。\n'
+        '   - 若用戶**完全沒有提及**任何日期、星期或時間（例如只打「掉單」、「訂貨」、「洗冷氣」），代表無限期事項：**due 必須留空字串 ""，task 必須原汁原味保留用戶文字（絕不強加日期或星期！）**。\n'
+        '輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM 或空字串","task":"事項內容"}]}。'
+    )
+    items = []
+    try:
+        user_p = f"目前香港時間：{ts_full}\n未來7日精準日曆：\n" + "\n".join(cal_map) + f"\n用戶輸入：{txt}"
+        res = call_ai(user_p, sys_p, None, as_json=True)
+        items = res.get("todos") or []
+    except Exception:
+        items = []
+
+    if not items:
+        has_time = bool(re.search(r"(\d{1,2}號|星期[一二三四五六日天]|今日|明日|聽日|後日|今晚|聽晚|朝早|中午|下午|下晝|傍晚)", txt))
+        if has_time:
+            today_prefix = f"{hk_now.day:02d}號 {wk_zh[hk_now.weekday()]}"
+            fb_task = txt if re.match(r"^\d{1,2}號", txt) else f"{today_prefix} {txt}"
+            items = [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": fb_task}]
+        else:
+            items = [{"due": "", "task": txt}]
+    return items
+
+def _get_ops_todos_filtered():
+    return [t for t in get_sorted_todos() if t.get("status") != "deleted"]
+
 @app.route("/icon.png")
 def ops_icon():
     from flask import Response
@@ -828,8 +1069,7 @@ def ops_icon():
 def ops_manifest():
     return jsonify({
         "name": "Ops", "short_name": "Ops", "start_url": "/app", "display": "standalone",
-        "background_color": "#0f172a", "theme_color": "#78350f",
-        "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]
+        "background_color": "#ffffff", "theme_color": "#ffffff"
     })
 
 @app.route("/")
@@ -845,7 +1085,7 @@ def api_cf_dash():
 @app.route("/api/cf_todos")
 def api_cf_todos():
     if not check_pin(request.args.get("pin")): return jsonify({"error": "Unauthorized"}), 401
-    return jsonify({"todos": get_sorted_todos()})
+    return jsonify({"todos": _get_ops_todos_filtered()})
 
 @app.route("/api/cf_todo_add", methods=["POST"])
 def api_cf_todo_add():
@@ -855,35 +1095,37 @@ def api_cf_todo_add():
     if not txt: return jsonify({"error": "請輸入待辦事項"}), 400
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
-    wk_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
-    today_prefix = f"{hk_now.day:02d}號 {wk_zh[hk_now.weekday()]}"
-    cal_map = []
-    for i in range(8):
-        d = hk_now + timedelta(days=i)
-        tag = "今日" if i == 0 else ("明日" if i == 1 else ("後日" if i == 2 else ""))
-        cal_map.append(f"{tag} {d.strftime('%Y-%m-%d')} = {d.day:02d}號 {wk_zh[d.weekday()]}".strip())
-    sys_p = (
-        '你係短期7日隨手待辦記錄員。嚴格遵守：只忠實記錄用戶明確寫出的事項，嚴禁自行腦補、延伸或拆分成未提及的步驟（例如用戶只打「掉單」就只出1條「03號 星期四 掉單」）。'
-        '必須嚴格對照「未來7日精準日曆」換算日期與星期，輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM","task":"XX號 星期X 原文事項"}]}。'
-        '規則：task 必須統一為兩位數日期「XX號 星期幾 事項」（無提及日子預設今日）；due 則為對應日期＋排序時間（朝早09:00、中午12:30、下午15:00、傍晚18:00、晚/今晚20:00、無指定時間23:59）。'
-    )
-    items = []
     try:
-        user_p = f"目前香港時間：{ts_full}\n未來7日精準日曆：\n" + "\n".join(cal_map) + f"\n用戶輸入：{txt}"
-        res = call_ai(user_p, sys_p, None, as_json=True)
-        items = res.get("todos") or []
-    except Exception:
-        items = []
-
-    if not items:
-        fallback_task = txt if re.match(r"^\d{1,2}號", txt) else f"{today_prefix} {txt}"
-        items = [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": fallback_task}]
-
-    try:
-        rows = [[it.get("due", ts_full), it.get("task", txt), "todo", ts_full] for it in items if it.get("task")]
+        items = _parse_ops_todos(txt, hk_now)
+        rows = [[it.get("due", ""), it.get("task", txt), "todo", ts_full] for it in items if it.get("task")]
         if not write_rows("TO-DO", rows):
             return jsonify({"error": "寫入 TO-DO 分頁失敗，請確認試算表已有 TO-DO 分頁"}), 500
-        return jsonify({"todos": get_sorted_todos()})
+        return jsonify({"todos": _get_ops_todos_filtered()})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/api/cf_todo_edit", methods=["POST"])
+def api_cf_todo_edit():
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
+    new_txt = str(data.get("new_text", "")).strip()
+    if not new_txt: return jsonify({"error": "內容不可為空"}), 400
+    old_due = str(data.get("old_due", "")).strip()
+    old_task = str(data.get("old_task", "")).strip()
+    status = "done" if str(data.get("status", "")).strip() == "done" else "todo"
+    created = str(data.get("created", "")).strip()
+    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
+    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
+    try:
+        rows = []
+        if old_task:
+            rows.append([old_due, old_task, "deleted", created])
+        items = _parse_ops_todos(new_txt, hk_now)
+        for it in items:
+            if it.get("task"):
+                rows.append([it.get("due", ""), it.get("task"), status, created or ts_full])
+        write_rows("TO-DO", rows)
+        return jsonify({"todos": _get_ops_todos_filtered()})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -913,6 +1155,10 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 6/6] END ===
+
+
+
+
 
 
 
