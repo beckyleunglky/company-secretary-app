@@ -3,3 +3,4 @@ requests
 pytz
 gunicorn
 google-genai
+python-dotenv

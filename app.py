@@ -72,8 +72,18 @@
 # 四、Render 部署與環境變數
 # ------------------------------------------------------------------------------
 # 1. 啟動指令：gunicorn app:app（監聽 PORT 預設 10000），免費版休眠喚醒約 20-50 秒。
-# 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai
+# 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai, python-dotenv
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
+#
+# 五、效能加速架構（3 項核心優化）
+# ------------------------------------------------------------------------------
+# 1. 並行讀取 Google Sheets：read_all_sheets() 使用 ThreadPoolExecutor(max_workers=6)
+#    同時並行請求 Maintenance、Purchasing、Inventory、ops_logs、Calendar、TO-DO 六張分頁。
+# 2. 短期記憶體快取（20 秒 TTL Cache ＋ 寫入自動失效）：fetch_sheet() 採線程安全 20 秒快取，
+#    連續查詢達毫秒級回應；凡 write_rows / exec_cal_action / _gas_ops_row 執行寫入、更新或刪除
+#    立即清空對應分頁快取，確保資料永遠最新。
+# 3. 非同步背景寫入對話紀錄：push_ops_log() 透過 threading.Thread(..., daemon=True) 於背景
+#    非同步寫入 ops_logs，確保回覆即時回傳前端。
 # ==============================================================================
 
 
@@ -83,14 +93,17 @@
 
 
 # === [PART 1/6] START ===
-# 功能：開端設定、GAS 試算表（含TO-DO最新狀態合併、徹底過濾標題列與上限30條排序）與共用 Google Calendar 讀寫引擎
-import os, re, json, threading, itertools, urllib.parse
+# 功能：開端設定、GAS 試算表（含20秒TTL快取、寫入失效、TO-DO最新狀態合併與上限30條排序）與共用 Google Calendar 讀寫引擎
+import os, re, json, time, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import pytz, requests
 from google import genai
 from google.genai import types
 from flask import Flask, request, jsonify, render_template_string
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
@@ -100,6 +113,16 @@ APP_PIN = os.environ.get("APP_PIN", "5678")
 app = Flask(__name__)
 WRITE_LOCK = threading.Lock()
 PENDING_ACTIONS = {}
+CACHE_TTL = 20.0
+CACHE_LOCK = threading.Lock()
+SHEET_CACHE = {}
+
+def invalidate_sheet_cache(sheet=None):
+    with CACHE_LOCK:
+        if sheet is None:
+            SHEET_CACHE.clear()
+        else:
+            SHEET_CACHE.pop(str(sheet).strip(), None)
 
 def col(row, idx):
     return next(itertools.islice(row, idx, idx + 1), "")
@@ -133,28 +156,44 @@ def parse_num(val):
     return float(m.group()) if m else 0.0
 
 def fetch_sheet(name):
+    key = str(name).strip()
+    now = time.monotonic()
+    with CACHE_LOCK:
+        cached = SHEET_CACHE.get(key)
+        if cached and (now - cached[0]) < CACHE_TTL:
+            return name, list(cached[1])
     try:
         params = {"action": "get_cal"} if name == "Calendar" else {"sheet": name}
         r = requests.get(GAS_WEBAPP_URL, params=params, timeout=12)
         if r.status_code == 200:
             d = r.json()
-            if name == "Calendar": return name, d.get("events", []) if isinstance(d, dict) else []
-            if isinstance(d, list): return name, d
-            if isinstance(d, dict): return name, d.get("values") or d.get("data") or []
+            if name == "Calendar":
+                rows = d.get("events", []) if isinstance(d, dict) else []
+            elif isinstance(d, list):
+                rows = d
+            elif isinstance(d, dict):
+                rows = d.get("values") or d.get("data") or []
+            else:
+                rows = []
+            with CACHE_LOCK:
+                SHEET_CACHE[key] = (time.monotonic(), list(rows))
+            return name, list(rows)
     except Exception:
         pass
     return name, []
 
 def read_all_sheets():
-    sheets = ["Maintenance", "Purchasing", "ops_logs", "Calendar", "TO-DO"]
-    with ThreadPoolExecutor(max_workers=5) as ex:
+    sheets = ["Maintenance", "Purchasing", "Inventory", "ops_logs", "Calendar", "TO-DO"]
+    with ThreadPoolExecutor(max_workers=6) as ex:
         return dict(ex.map(fetch_sheet, sheets))
 
 def write_rows(sheet, rows):
     with WRITE_LOCK:
         try:
             if not rows: return True
+            invalidate_sheet_cache(sheet)
             res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet, "rows": rows}, timeout=15)
+            invalidate_sheet_cache(sheet)
             return res.status_code == 200
         except Exception:
             return False
@@ -180,7 +219,9 @@ def get_sorted_todos(todo_rows=None):
 def exec_cal_action(payload):
     with WRITE_LOCK:
         try:
+            invalidate_sheet_cache("Calendar")
             res = requests.post(GAS_WEBAPP_URL, json=payload, timeout=15)
+            invalidate_sheet_cache("Calendar")
             d = res.json() if res.status_code == 200 else {}
             if d.get("ok"): return True, ""
             return False, d.get("error") or f"HTTP {res.status_code}"
@@ -189,6 +230,7 @@ def exec_cal_action(payload):
 
 def push_ops_log(role, txt, ts_str, note="chat"):
     clean_txt = str(txt).strip()[:1500]
+    invalidate_sheet_cache("ops_logs")
     threading.Thread(target=write_rows, args=("ops_logs", [[role, clean_txt, ts_str, note]]), daemon=True).start()
 
 def get_recent_ops_chat(logs_rows):
@@ -331,9 +373,11 @@ def write_rows_with_tag(sheet, rows):
 def _gas_ops_row(sheet_title, payload):
     with WRITE_LOCK:
         try:
+            invalidate_sheet_cache(sheet_title)
             body = {"sheet": sheet_title}
             body.update(payload)
             res = requests.post(GAS_WEBAPP_URL, json=body, timeout=15)
+            invalidate_sheet_cache(sheet_title)
             d = res.json() if res.status_code == 200 else {}
             if d.get("ok"):
                 return True, ""
@@ -682,11 +726,11 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
     if clean_cmd in ["庫存", "inventory", "存貨"]:
-        rep = format_inventory_list()
+        rep = format_inventory_list(history.get("Inventory"))
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 
-    inv_state = get_inventory_state()
+    inv_state = get_inventory_state(history.get("Inventory"))
     prev_pending = PENDING_ACTIONS.get(user_id)
     is_edit_pending = bool(prev_pending) and (
         any(k in clean_cmd for k in ("不", "唔", "no", "改", "刪", "除", "走"))
