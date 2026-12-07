@@ -17,7 +17,8 @@
 #    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆 + 編號預覽
 #                       1.2.3. 與不/唔/no指定編號修改）與直出攔截引擎。
 #    - PART 5A/5B/5C/6：前端自適應雙主題網頁（10px俐落小圓角防吃字、手機100%高度貼齊防裁切、頂部雙主頁簽
-#                       📌 To-Do 與 📝 Record、預設 Land To-Do 頁、Record 底部操作列配可收合 📊 Stat 抽屜）。
+#                       📌 To-Do（letter-spacing: 1.5px）與 📝 Record、預設 Land To-Do 頁、Record 底部操作列
+#                       配可收合 📊 Stat 抽屜）。
 #    - PART 6/6      ：OPS 圖示動態生成、純白 PWA Manifest、Flask 路由（含無日期To-Do支援、/api/cf_todo_edit修改、
 #                       防503保底 TO-DO 新增與永久 Tick/Untick 追加接口）與伺服器啟動入口。
 #
@@ -77,8 +78,6 @@
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai, python-dotenv
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
 # ==============================================================================
-
-
 
 
 
