@@ -8,7 +8,7 @@
 #    （如 PART 1/1B/1C/6、PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）
 #    與一行中文功能備註；修改任何分段必須輸出 100% 完整逐行版。
 # 2. 全檔模組架構（PART 1/6 至 PART 6/6，含插段 1B/1C 及第 5 段 5A/5B/5C）：
-#    - PART 1/6      ：開端設定、GAS 試算表（含 TO-DO 最新狀態合併、徹底過濾標題列與上限 30 條排序）與共用日曆讀寫。
+#    - PART 1/6      ：開端設定、dotenv 載入、GAS 試算表（並行讀取 + 20秒 TTL 快取 + TO-DO 最新狀態合併）與日曆讀寫。
 #    - PART 1B/6     ：Inventory 6 欄 [日期, 項目, 位置(選填), 數量, 單位, 總數] 結餘計算、入庫/出庫/更新庫存寫入與
 #                       全半形視覺寬度自動對齊格式化引擎（_disp_width / _pad_right）。
 #    - PART 1C/6     ：試算表 #列號 區間查詢（如 Maintenance #40-#50 / 查紀錄）、入表自動回報#列號與已入表修改/刪除。
@@ -16,8 +16,8 @@
 #    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
 #    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆 + 編號預覽
 #                       1.2.3. 與不/唔/no指定編號修改）與直出攔截引擎。
-#    - PART 5A/5B/5C/6：前端自適應雙主題網頁（全白無Logo啟動、電腦白底黑字/手機黑底白字精準切換、內嵌無彈窗
-#                       To-Do分頁視圖、頂列本月統計/日程/庫存/To-Do、採購含入庫模板、氣泡等寬對齊與粗體渲染）。
+#    - PART 5A/5B/5C/6：前端自適應雙主題網頁（10px俐落小圓角防吃字、手機100%高度貼齊防裁切、頂部雙主頁簽
+#                       📌 To-Do 與 📝 Record、預設 Land To-Do 頁、Record 底部操作列配可收合 📊 Stat 抽屜）。
 #    - PART 6/6      ：OPS 圖示動態生成、純白 PWA Manifest、Flask 路由（含無日期To-Do支援、/api/cf_todo_edit修改、
 #                       防503保底 TO-DO 新增與永久 Tick/Untick 追加接口）與伺服器啟動入口。
 #
@@ -27,6 +27,8 @@
 #    Gemini 採用 google-genai SDK 自動降級重試），絕不寫死具體模型版本號。
 # 2. 新版 SDK 圖片傳送規範：所有傳入 google-genai 的 Base64 圖片必須使用 types.Part.from_bytes(...)
 #    標準物件封裝，嚴禁直接傳入原始字典。
+# 3. 效能加速架構：並行讀取 Google Sheets（ThreadPoolExecutor）、20 秒短期 TTL 快取（寫入自動失效）
+#    及非同步背景線程寫入 ops_logs。
 #
 # 三、核心功能、UI 規範與 Google Sheets / Calendar 標準（Asia/Hong_Kong 時區）
 # ------------------------------------------------------------------------------
@@ -37,8 +39,7 @@
 # 3. Inventory（嚴格 6 欄）  ：[日期(YYYY-MM-DD), 項目, 位置(選填), 數量(變動差額), 單位, 總數]
 #    - 支援三種操作（經預覽確認後寫入）：「入庫」（加上數量）、「出庫」（減去數量，自動沿用單位與位置）、
 #      「更新庫存」（直接設定最新盤點總數並計算差額）。
-#    - 頂部「📦 庫存」掣直出最新存貨清單，自動計算全半形寬度補齊空格並以「 | 」垂直對齊：
-#      「2000火發熱線  2條 | 枱13 | 2026年12月3日」。
+#    - 透過「📊 Stat」抽屜點選「📦 庫存」直出最新存貨清單，自動計算全半形寬度補齊空格並以「 | 」垂直對齊。
 # 4. 編號預覽修改 & 已入表 #列號 區間查詢與修改/刪除（PART 1C/6）：
 #    - 待確認預覽每項帶「1. 2. 3.」編號，支援「改 1 費用 500」、「刪 2」或帶「不 / 唔 / no / 改 / 刪」修改預覽。
 #    - 正式入表時自動回報寫入的試算表列號（如 `Maintenance #48`）。
@@ -46,8 +47,8 @@
 #    - 精準修改/刪除已入表資料：`改 Maintenance #48 費用 500`、`刪 Purchasing #25`（透過 GAS update / delete 執行）。
 # 5. TO-DO 內嵌式隨手時間軸清單（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
 #    - 欄位：[執行時間(YYYY-MM-DD HH:MM 或空字串), 事項內容, 狀態(todo/done/deleted), 建立時間]
-#    - 無彈窗內嵌分頁視圖（#todoView）：點擊頂列「📌 To-Do」直接在主畫面切換顯示，不彈窗遮擋；
-#      標題動態顯示「📌 To-Do YYYY-M-D」，內建極簡「To do...」輸入框與「➕ 新增」掣。
+#    - 預設首頁與無彈窗視圖：一開 App 預設直接顯示「📌 To-Do」頁，頂列設「📌 To-Do」（letter-spacing: 1.5px）
+#      與「📝 Record」雙主頁簽自由切換；標題動態顯示「📌 To-Do YYYY-M-D」，內建「To do...」輸入框與「➕ 新增」掣。
 #    - 無日期無限期支援與忠實照錄：若輸入沒有提及任何日期、星期或時間（如「掉單」、「洗冷氣」），due 留空且
 #      不強加日期，直接原汁原味顯示文字；若有提及日期／星期，則嚴格對照未來 7 日精準日曆格式化為
 #      「XX號 星期幾 事項」（前端以固定 96px 等寬欄位垂直對齊，今日未完成事項套用暖焦糖高亮）；絕不腦補延伸，
@@ -56,15 +57,16 @@
 #      每次 Tick / Untick 透過 action: "append" 追加最新狀態列，免改 GAS 即可跨重整永久保存；上限最多 30 條。
 # 6. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
 # 7. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
-#    （無誤入主日曆 Fallback），支援自然語言新增、更改日期時間、取消日程；「📅 日程」按鈕直出未來 7 日
-#    行程（格式：11 Nov (Mon)，含時間與活動標題）。
+#    （無誤入主日曆 Fallback），支援自然語言新增、更改日期時間、取消日程；「📅 日程」按鈕直出未來 7 日行程。
 # 8. 本月統計固定格式        ：千分位逗號＋金額右對齊垂直排列，「**維修 :**」與「**採購 :**」粗體顯示：
 #    「維修 : $   750 / 採購 : $ 1,584 / --------------- / 合共 : $ 2,334」及各部門明細（水吧 1次 共 $ 500）。
 # 9. 前端 UI/UX 與互動體驗   ：
-#    - 雙平台雙主題自適應：啟動與 manifest 採用純白背景（#ffffff，移除置中 Logo 閃屏）；透過 hover/pointer 與
-#      maxTouchPoints 精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機保持深色黑底白字。
-#    - 頂部查詢列：📊 本月統計、📅 日程、📦 庫存、📌 To-Do（四等分滿版）。
-#    - 底部操作列（緊貼輸入框上方）：📷（上傳單據相片）、🔧 維修、🛒 採購、✅ 確認、🗑️ 取消。
+#    - 雙平台雙主題與 10px 俐落小圓角：啟動與 manifest 採用純白背景（#ffffff）；透過 hover/pointer 與
+#      maxTouchPoints 精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機保持深色黑底白字；
+#      全站按鈕與輸入框統一採用 10px 小圓角防吃字，並以 -webkit-fill-available / 100dvh 貼齊手機可視高度。
+#    - 頂部雙主頁簽：「📌 To-Do」與「📝 Record」均分滿版（字距 1.5px），一開 App 預設 Land 在 To-Do 頁。
+#    - Record 頁底部操作列（緊貼輸入框上方）：📷、📊 Stat（點擊展開 📊 本月統計 / 📅 日程 / 📦 庫存，點完收合）、
+#      🔧 維修、🛒 採購、✅ OK、🗑️ Del。
 #    - 最底純文字輸入列：輸入框與發送掣，保留最大打字空間（支援直接拍單據/報價單解析入表）。
 #    - 本地記憶與氣泡複製：透過 localStorage["cf_recent_msgs"] 本地記憶並還原最近 10 條對話氣泡防重複輸入；
 #      輕點任何氣泡即可無彈窗靜音複製內容（時間戳短暫變「✅ 已複製」，反白選字時不誤觸）。
@@ -74,19 +76,7 @@
 # 1. 啟動指令：gunicorn app:app（監聽 PORT 預設 10000），免費版休眠喚醒約 20-50 秒。
 # 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai, python-dotenv
 # 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
-#
-# 五、效能加速架構（3 項核心優化）
-# ------------------------------------------------------------------------------
-# 1. 並行讀取 Google Sheets：read_all_sheets() 使用 ThreadPoolExecutor(max_workers=6)
-#    同時並行請求 Maintenance、Purchasing、Inventory、ops_logs、Calendar、TO-DO 六張分頁。
-# 2. 短期記憶體快取（20 秒 TTL Cache ＋ 寫入自動失效）：fetch_sheet() 採線程安全 20 秒快取，
-#    連續查詢達毫秒級回應；凡 write_rows / exec_cal_action / _gas_ops_row 執行寫入、更新或刪除
-#    立即清空對應分頁快取，確保資料永遠最新。
-# 3. 非同步背景寫入對話紀錄：push_ops_log() 透過 threading.Thread(..., daemon=True) 於背景
-#    非同步寫入 ops_logs，確保回覆即時回傳前端。
 # ==============================================================================
-
-
 
 
 
@@ -783,32 +773,36 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 # === [PART 5A/6] START ===
-# 功能：前端自適應雙主題網頁（全白無Logo啟動、電腦白底黑字/手機黑底白字、內嵌無彈窗To-Do分頁視圖）
+# 功能：前端自適應雙主題網頁（10px俐落小圓角、To-Do字距拉鬆、預設Land To-Do頁、Record頁與可收合Stat抽屜）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="manifest" href="/manifest.json">
 <script>if(window.matchMedia("(hover: hover) and (pointer: fine)").matches || navigator.maxTouchPoints===0){document.documentElement.classList.add("is-pc");}</script>
 <title>Ops</title><style>
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#ffffff;color:#f8fafc;display:flex;justify-content:center}
-.app-shell{width:100%;max-width:960px;height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b}
-.top-bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:8px 10px;background:#1e293b;border-bottom:1px solid #334155;z-index:10}
-#chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px;background:#0f172a}
-.msg{max-width:92%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:14.5px;font-family:"PingFang HK","Noto Sans CJK TC","Microsoft JhengHei",monospace;font-variant-numeric:tabular-nums;word-break:break-word;overflow-wrap:anywhere;cursor:pointer}
+html{margin:0;padding:0;width:100%;height:100%;height:-webkit-fill-available;overflow:hidden;background:#ffffff}
+body{margin:0;padding:0;width:100%;height:100dvh;height:100%;min-height:-webkit-fill-available;overflow:hidden;font-family:-apple-system,sans-serif;background:#ffffff;color:#f8fafc;display:flex;justify-content:center}
+.app-shell{width:100%;max-width:960px;height:100%;max-height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b;overflow:hidden}
+.top-bar{flex-shrink:0;width:100%;display:flex;gap:8px;padding:8px 10px;background:#1e293b;border-bottom:1px solid #334155;z-index:10}
+.nav-tab{flex:1;height:36px;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;color:#cbd5e1;border:1px solid #334155;border-radius:10px;font-size:14px;font-weight:600;letter-spacing:1.5px;cursor:pointer}
+.nav-tab.active{background:#9a5b13 !important;color:#fef3c7 !important;border-color:#d97706 !important}
+#chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:none;flex-direction:column;gap:10px;background:#0f172a}
+.msg{max-width:92%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;line-height:1.5;font-size:14.5px;font-family:"PingFang HK","Noto Sans CJK TC","Microsoft JhengHei",monospace;font-variant-numeric:tabular-nums;word-break:break-word;overflow-wrap:anywhere;cursor:pointer}
 .u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;color:#f8fafc;border:1px solid #334155}
 .ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px;font-family:-apple-system,sans-serif}
-.bar{flex-shrink:0;width:100%;display:flex;gap:6px;padding:7px 10px 4px;background:#1e293b;border-top:1px solid #334155;align-items:center}
-.chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:1px solid transparent;padding:0 4px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+.stat-drawer{flex-shrink:0;width:100%;display:none;gap:5px;padding:6px 8px 2px;background:#1e293b;border-top:1px solid #334155}
+.bar{flex-shrink:0;width:100%;display:none;gap:4px;padding:6px 8px 4px;background:#1e293b;align-items:center}
+.bar.top-bd{border-top:1px solid #334155}
+.chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:none;padding:0 3px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
-.chip.active-td{background:#d97706;color:#ffffff;border:1px solid #fbbf24;box-shadow:0 0 0 2px rgba(217,119,6,.35)}
-.ico-btn{height:34px;padding:0 12px;font-size:17px;cursor:pointer;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:999px;color:#fff}
-.inp{flex-shrink:0;width:100%;display:flex;gap:8px;padding:4px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
-input[type=text]{flex:1;min-width:0;height:40px;padding:0 14px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
-button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 18px;border-radius:999px;font-weight:600;cursor:pointer}
-.td-hd{padding:12px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px;flex-shrink:0}
+.ico-btn{height:34px;padding:0 9px;font-size:16px;cursor:pointer;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:10px;color:#fff}
+.inp{flex-shrink:0;width:100%;display:none;gap:6px;padding:4px 8px calc(10px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
+input[type=text]{flex:1;min-width:0;height:40px;padding:0 12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
+button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 16px;border-radius:10px;font-weight:600;cursor:pointer}
+.td-hd{padding:12px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px;letter-spacing:1.2px;flex-shrink:0}
 .td-add-box{padding:10px 14px;border-bottom:1px solid #334155;display:flex;gap:8px;background:#0f172a;flex-shrink:0}
 .td-bd{flex:1;padding:12px 14px calc(16px + env(safe-area-inset-bottom));overflow-y:auto;display:flex;flex-direction:column;gap:8px}
-.td-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:11px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;font-variant-numeric:tabular-nums}
+.td-item{background:#0f172a;border:1px solid #334155;border-radius:10px;padding:11px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;font-variant-numeric:tabular-nums}
 .td-item.today{background:#2a1808;border-color:#d97706}
 .td-chk{font-size:19px;line-height:1;flex-shrink:0}
 .td-prefix{width:96px;flex-shrink:0;font-size:15px;font-weight:600;color:#fbbf24;white-space:nowrap}
@@ -818,12 +812,12 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 .td-item.done{opacity:.45;text-decoration:line-through}
 html.is-pc,html.is-pc body{background:#f1f5f9 !important;color:#0f172a !important}
 html.is-pc .app-shell{background:#ffffff !important;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0}
-html.is-pc .top-bar,html.is-pc .bar,html.is-pc .inp{background:#f8fafc !important;border-color:#e2e8f0 !important}
+html.is-pc .top-bar,html.is-pc .stat-drawer,html.is-pc .bar,html.is-pc .inp{background:#f8fafc !important;border-color:#e2e8f0 !important}
 html.is-pc #chat,html.is-pc #todoView{background:#ffffff !important;color:#0f172a !important}
+html.is-pc .nav-tab,html.is-pc .ico-btn,html.is-pc input[type=text]{background:#ffffff !important;color:#0f172a !important;border-color:#cbd5e1 !important}
+html.is-pc .nav-tab.active{background:#9a5b13 !important;color:#fef3c7 !important;border-color:#d97706 !important}
 html.is-pc .chip{background:#e2e8f0 !important;color:#0f172a !important}
 html.is-pc .chip.ok{background:#9a5b13 !important;color:#fef3c7 !important}
-html.is-pc .chip.active-td{background:#d97706 !important;color:#ffffff !important}
-html.is-pc .ico-btn,html.is-pc input[type=text]{background:#ffffff !important;color:#0f172a !important;border-color:#cbd5e1 !important}
 html.is-pc .u{background:#fef3c7 !important;color:#78350f !important;border-color:#f59e0b !important}
 html.is-pc .b{background:#f1f5f9 !important;color:#0f172a !important;border-color:#e2e8f0 !important}
 html.is-pc .td-hd,html.is-pc .td-add-box{background:#f8fafc !important;border-color:#e2e8f0 !important}
@@ -835,13 +829,10 @@ html.is-pc .td-item.today .td-prefix{color:#9a5b13 !important}
 html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
 </style></head><body><div class="app-shell">
 <div class="top-bar">
-  <button class="chip ok" onclick="quick('本月統計')">📊 本月統計</button>
-  <button class="chip ok" onclick="quick('日程')">📅 日程</button>
-  <button class="chip ok" onclick="quick('庫存')">📦 庫存</button>
-  <button class="chip ok" id="tdTabBtn" onclick="toggleTodoView()">📌 To-Do</button>
+  <button class="nav-tab active" id="tabTodo" onclick="switchTab('todo')">📌 To-Do</button>
+  <button class="nav-tab" id="tabRecord" onclick="switchTab('record')">📝 Record</button>
 </div>
-<div id="chat"></div>
-<div id="todoView" style="display:none;flex:1;min-height:0;flex-direction:column;overflow:hidden">
+<div id="todoView" style="display:flex;flex:1;min-height:0;flex-direction:column;overflow:hidden">
   <div class="td-hd"><span id="todoHdTitle">📌 To-Do</span></div>
   <div class="td-add-box">
     <input type="text" id="tdInp" placeholder="To do..." onkeydown="if(event.key==='Enter')addTodoInModal()">
@@ -849,12 +840,19 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
   </div>
   <div class="td-bd" id="todoList">⏳ 載入中...</div>
 </div>
-<div class="bar" id="actBar">
+<div id="chat"></div>
+<div class="stat-drawer" id="statDrawer">
+  <button class="chip" onclick="runStat('本月統計')">📊 本月統計</button>
+  <button class="chip" onclick="runStat('日程')">📅 日程</button>
+  <button class="chip" onclick="runStat('庫存')">📦 庫存</button>
+</div>
+<div class="bar top-bd" id="actBar">
   <label class="ico-btn" title="上傳單據相片">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
+  <button class="chip" onclick="toggleStatDrawer()">📊 Stat</button>
   <button class="chip" onclick="fillTpl('m')">🔧 維修</button>
   <button class="chip" onclick="fillTpl('p')">🛒 採購</button>
-  <button class="chip ok" onclick="quick('ok')">✅ 確認</button>
-  <button class="chip" onclick="quick('取消')">🗑️ 取消</button>
+  <button class="chip ok" onclick="quick('ok')">✅ OK</button>
+  <button class="chip" onclick="quick('取消')">🗑️ Del</button>
 </div>
 <div class="inp" id="inpBar">
   <input type="text" id="txt" placeholder="輸入維修、採購、庫存或日程..." onkeydown="if(event.key==='Enter')sendMsg('chat')">
@@ -871,12 +869,11 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
 
 
 # === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：本地最後10條記憶、粗體渲染與靜音複製、內嵌To-Do切換、編輯按鈕與雙向勾選）
+# 功能：前端JS引擎（A段：預設Land To-Do頁、雙主頁簽切換、本地最後10條記憶、粗體渲染與To-Do編輯勾選）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
 let savedMsgs = [];
-let inTodoView = false;
 try { savedMsgs = JSON.parse(localStorage.getItem("cf_recent_msgs") || "[]"); } catch(e) { savedMsgs = []; }
 function saveLocalMsgs(){ try { localStorage.setItem("cf_recent_msgs", JSON.stringify(savedMsgs.slice(-10))); } catch(e) {} }
 function copySilent(txt, onDone){
@@ -902,25 +899,24 @@ function addMsg(t,cls,tmStr){
   d.onclick=()=>{let sel=window.getSelection?window.getSelection().toString():"";if(sel)return;copySilent(body.innerText,()=>{s.innerText="✅ 已複製";s.style.opacity="1";setTimeout(()=>{s.innerText=origT;s.style.opacity=".65";},1200);});};
   d.appendChild(body);d.appendChild(s);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return body;
 }
-function showChatView(){
-  inTodoView = false;
-  document.getElementById("todoView").style.display = "none";
-  document.getElementById("chat").style.display = "flex";
-  document.getElementById("actBar").style.display = "flex";
-  document.getElementById("inpBar").style.display = "flex";
-  let btn = document.getElementById("tdTabBtn");
-  if(btn) btn.classList.remove("active-td");
+function switchTab(tab){
+  let isTodo = (tab === "todo");
+  document.getElementById("tabTodo").classList.toggle("active", isTodo);
+  document.getElementById("tabRecord").classList.toggle("active", !isTodo);
+  document.getElementById("todoView").style.display = isTodo ? "flex" : "none";
+  document.getElementById("chat").style.display = isTodo ? "none" : "flex";
+  document.getElementById("actBar").style.display = isTodo ? "none" : "flex";
+  document.getElementById("inpBar").style.display = isTodo ? "none" : "flex";
+  document.getElementById("statDrawer").style.display = "none";
+  document.getElementById("actBar").classList.add("top-bd");
+  if(isTodo) openTodoModal();
+  else { let c=document.getElementById("chat"); c.scrollTop=c.scrollHeight; }
 }
-function toggleTodoView(){
-  if(inTodoView){ showChatView(); return; }
-  inTodoView = true;
-  document.getElementById("chat").style.display = "none";
-  document.getElementById("actBar").style.display = "none";
-  document.getElementById("inpBar").style.display = "none";
-  document.getElementById("todoView").style.display = "flex";
-  let btn = document.getElementById("tdTabBtn");
-  if(btn) btn.classList.add("active-td");
-  openTodoModal();
+function toggleStatDrawer(){
+  let dr = document.getElementById("statDrawer"), ab = document.getElementById("actBar");
+  let isOpen = dr.style.display === "flex";
+  dr.style.display = isOpen ? "none" : "flex";
+  ab.classList.toggle("top-bd", isOpen);
 }
 function splitTodoDisplay(raw){
   let s=String(raw||"").trim().replace(/^(\d)號/, "0$1號");
@@ -998,14 +994,22 @@ async function addTodoInModal(){
 
 
 
+
+
+
 # === [PART 5C/6] START ===
-# 功能：前端JS引擎（B段：自動切回對話視圖、採購含入庫模板、圖片壓縮、發送請求即時粗體渲染與跳秒計時，並拼合完整HTML_CF）
+# 功能：前端JS引擎（B段：Stat抽屜執行收合、自動切回Record頁、圖片壓縮、發送請求與預設Land To-Do頁）
 HTML_JS_2 = """
-function quick(t){showChatView();document.getElementById("txt").value=t;sendMsg("chat");}
-function fillTpl(type){showChatView();let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：";inp.focus();}
+function runStat(t){
+  document.getElementById("statDrawer").style.display="none";
+  document.getElementById("actBar").classList.add("top-bd");
+  quick(t);
+}
+function quick(t){switchTab("record");document.getElementById("txt").value=t;sendMsg("chat");}
+function fillTpl(type){switchTab("record");let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：";inp.focus();}
 function compressImg(file){return new Promise(res=>{let fr=new FileReader();fr.onload=()=>{let img=new Image();img.onload=()=>{let w=img.width,h=img.height,max=1280;if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}let cv=document.createElement("canvas");cv.width=w;cv.height=h;cv.getContext("2d").drawImage(img,0,0,w,h);res({mime:"image/jpeg",data:cv.toDataURL("image/jpeg",0.75).split(",").pop()});};img.src=fr.result;};fr.readAsDataURL(file);});}
 async function sendMsg(mode="chat"){
-  showChatView();
+  switchTab("record");
   let inp=document.getElementById("txt"),fileList=Array.from(document.getElementById("imgs").files).slice(0,3),val=inp.value.trim();
   if(!val&&fileList.length===0)return;
   let uShow=val||("[傳送 "+fileList.length+" 張單據/相片]"),uTm=nowHM();
@@ -1025,10 +1029,12 @@ async function sendMsg(mode="chat"){
 addMsg("🏢 Ops 已就緒","b");
 savedMsgs.slice(-10).forEach(m=>addMsg(m.text,m.role,m.tm));
 checkAuth();
+switchTab("todo");
 </script></body></html>"""
 
 HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 # === [PART 5C/6] END ===
+
 
 
 
