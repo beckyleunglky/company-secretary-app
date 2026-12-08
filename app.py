@@ -1,14 +1,14 @@
-# ==============================================================================
-# 【OPS 公司行政助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（貼於 app.py 頂部）】
-# ==============================================================================
+# === [HEADER A] START ===
+# 【OPS 公司行政助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（上篇：架構與效能紀律）】
 #
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
-# 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 60-80 行必須按功能拆分為多段
-#    （如 PART 1/1B/1C/6、PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）
+# 1. 長度控制：每次修改或輸出程式碼（含 Header 總綱）凡超過 40-50 行必須按功能拆分為多段
+#    （如 HEADER A/B、PART 1/1B/1C/6、PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）
 #    與一行中文功能備註；修改任何分段必須輸出 100% 完整逐行版。
-# 2. 全檔模組架構（PART 1/6 至 PART 6/6，含插段 1B/1C 及第 5 段 5A/5B/5C）：
-#    - PART 1/6      ：開端設定、dotenv 載入、GAS 試算表（並行讀取 + 20秒 TTL 快取 + TO-DO 最新狀態合併）與日曆讀寫。
+# 2. 全檔模組架構（HEADER A/B ＋ PART 1/6 至 PART 6/6，含插段 1B/1C 及第 5 段 5A/5B/5C）：
+#    - HEADER A & B  ：應用程式規格、雲端運維與 AI 協作總綱。
+#    - PART 1/6      ：開端設定、dotenv 載入、GAS 試算表（並行讀取 + 20秒 TTL 快取 + TO-DO 三層智慧排序）與日曆讀寫。
 #    - PART 1B/6     ：Inventory 6 欄 [日期, 項目, 位置(選填), 數量, 單位, 總數] 結餘計算、入庫/出庫/更新庫存寫入與
 #                       全半形視覺寬度自動對齊格式化引擎（_disp_width / _pad_right）。
 #    - PART 1C/6     ：試算表 #列號 區間查詢（如 Maintenance #40-#50 / 查紀錄）、入表自動回報#列號與已入表修改/刪除。
@@ -16,9 +16,9 @@
 #    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
 #    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆 + 編號預覽
 #                       1.2.3. 與不/唔/no指定編號修改）與直出攔截引擎。
-#    - PART 5A/5B/5C/6：前端自適應雙主題網頁（10px俐落小圓角防吃字、手機100%高度貼齊防裁切、頂部雙主頁簽
-#                       📌 To-Do（letter-spacing: 1.5px）與 📝 Record、預設 Land To-Do 頁、Record 底部操作列
-#                       配可收合 📊 Stat 抽屜）。
+#    - PART 5A/5B/5C/6：前端自適應雙主題網頁（Microsoft JhengHei UI 中英統一字體、10px俐落小圓角防吃字、
+#                       手機100%高度貼齊、頂部雙主頁簽 📌 To-Do 與 📝 Record、預設 Land To-Do 頁、To-Do 拖曳手柄 ⠿
+#                       上下拉推調序、Record 底部操作列配可收合 📊 Stat 抽屜）。
 #    - PART 6/6      ：OPS 圖示動態生成、純白 PWA Manifest、Flask 路由（含無日期To-Do支援、/api/cf_todo_edit修改、
 #                       防503保底 TO-DO 新增與永久 Tick/Untick 追加接口）與伺服器啟動入口。
 #
@@ -30,6 +30,12 @@
 #    標準物件封裝，嚴禁直接傳入原始字典。
 # 3. 效能加速架構：並行讀取 Google Sheets（ThreadPoolExecutor）、20 秒短期 TTL 快取（寫入自動失效）
 #    及非同步背景線程寫入 ops_logs。
+# === [HEADER A] END ===
+
+
+
+# === [HEADER B] START ===
+# 【OPS 公司行政助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（下篇：功能規則、UI與運維）】
 #
 # 三、核心功能、UI 規範與 Google Sheets / Calendar 標準（Asia/Hong_Kong 時區）
 # ------------------------------------------------------------------------------
@@ -38,51 +44,40 @@
 #    - 採購模板：「採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：」（位置選填不預佔文字）；
 #      僅當「入庫：」填「入」或明確要求入庫時，同步寫入 Inventory（add 模式累加總數）。
 # 3. Inventory（嚴格 6 欄）  ：[日期(YYYY-MM-DD), 項目, 位置(選填), 數量(變動差額), 單位, 總數]
-#    - 支援三種操作（經預覽確認後寫入）：「入庫」（加上數量）、「出庫」（減去數量，自動沿用單位與位置）、
-#      「更新庫存」（直接設定最新盤點總數並計算差額）。
-#    - 透過「📊 Stat」抽屜點選「📦 庫存」直出最新存貨清單，自動計算全半形寬度補齊空格並以「 | 」垂直對齊。
+#    - 支援「入庫」、「出庫」、「更新庫存」三種操作；透過「📊 Stat」抽屜點選「📦 庫存」直出全半形對齊存貨清單。
 # 4. 編號預覽修改 & 已入表 #列號 區間查詢與修改/刪除（PART 1C/6）：
-#    - 待確認預覽每項帶「1. 2. 3.」編號，支援「改 1 費用 500」、「刪 2」或帶「不 / 唔 / no / 改 / 刪」修改預覽。
-#    - 正式入表時自動回報寫入的試算表列號（如 `Maintenance #48`）。
-#    - 零 AI 消耗直接調閱：`Maintenance #40-#50`、`Purchasing #25`、`查紀錄`。
-#    - 精準修改/刪除已入表資料：`改 Maintenance #48 費用 500`、`刪 Purchasing #25`（透過 GAS update / delete 執行）。
+#    - 待確認預覽帶「1. 2. 3.」編號，支援「改 1 費用 500」、「刪 2」；入表自動回報#列號。
+#    - 零 AI 調閱「Maintenance #40-#50」或「查紀錄」；精準修改/刪除「改 Maintenance #48 費用 500」。
 # 5. TO-DO 內嵌式隨手時間軸清單（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
-#    - 欄位：[執行時間(YYYY-MM-DD HH:MM 或空字串), 事項內容, 狀態(todo/done/deleted), 建立時間]
 #    - 預設首頁與無彈窗視圖：一開 App 預設直接顯示「📌 To-Do」頁，頂列設「📌 To-Do」（letter-spacing: 1.5px）
-#      與「📝 Record」雙主頁簽自由切換；標題動態顯示「📌 To-Do YYYY-M-D」，內建「To do...」輸入框與「➕ 新增」掣。
-#    - 無日期無限期支援與忠實照錄：若輸入沒有提及任何日期、星期或時間（如「掉單」、「洗冷氣」），due 留空且
-#      不強加日期，直接原汁原味顯示文字；若有提及日期／星期，則嚴格對照未來 7 日精準日曆格式化為
-#      「XX號 星期幾 事項」（前端以固定 96px 等寬欄位垂直對齊，今日未完成事項套用暖焦糖高亮）；絕不腦補延伸，
-#      若遇 AI 503 高負載或超時自動降級本地日曆保底。
-#    - 修改與永久狀態保存：每條右側配置「✏️」修改按鈕（/api/cf_todo_edit 標記舊項 deleted 並寫入新項）；
-#      每次 Tick / Untick 透過 action: "append" 追加最新狀態列，免改 GAS 即可跨重整永久保存；上限最多 30 條。
-# 6. ops_logs（嚴格 4 欄）   ：[角色(u/b), 內容, 時間(YYYY-MM-DD HH:MM), 備註]（雲端跨重啟對話記憶）
-# 7. 共用 Google Calendar    ：GAS 透過 CalendarApp.getCalendarsByName("Ops") 精準鎖定共用日曆「Ops」
-#    （無誤入主日曆 Fallback），支援自然語言新增、更改日期時間、取消日程；「📅 日程」按鈕直出未來 7 日行程。
-# 8. 本月統計固定格式        ：千分位逗號＋金額右對齊垂直排列，「**維修 :**」與「**採購 :**」粗體顯示：
-#    「維修 : $   750 / 採購 : $ 1,584 / --------------- / 合共 : $ 2,334」及各部門明細（水吧 1次 共 $ 500）。
-# 9. 前端 UI/UX 與互動體驗   ：
-#    - 雙平台雙主題與 10px 俐落小圓角：啟動與 manifest 採用純白背景（#ffffff）；透過 hover/pointer 與
-#      maxTouchPoints 精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機保持深色黑底白字；
-#      全站按鈕與輸入框統一採用 10px 小圓角防吃字，並以 -webkit-fill-available / 100dvh 貼齊手機可視高度。
-#    - 頂部雙主頁簽：「📌 To-Do」與「📝 Record」均分滿版（字距 1.5px），一開 App 預設 Land 在 To-Do 頁。
-#    - Record 頁底部操作列（緊貼輸入框上方）：📷、📊 Stat（點擊展開 📊 本月統計 / 📅 日程 / 📦 庫存，點完收合）、
-#      🔧 維修、🛒 採購、✅ OK、🗑️ Del。
-#    - 最底純文字輸入列：輸入框與發送掣，保留最大打字空間（支援直接拍單據/報價單解析入表）。
-#    - 本地記憶與氣泡複製：透過 localStorage["cf_recent_msgs"] 本地記憶並還原最近 10 條對話氣泡防重複輸入；
-#      輕點任何氣泡即可無彈窗靜音複製內容（時間戳短暫變「✅ 已複製」，反白選字時不誤觸）。
+#      與「📝 Record」雙主頁簽自由切換；支援無日期無限期事項及未來 7 日精準日曆格式化。
+#    - 三層智慧分組排序 ＋ 手動上下拉推調整次序（PART 1 & 5B）：
+#      • 預設三層排序：第 1 組當日（及已過期）置頂（暖焦糖高亮）→ 第 2 組無日期居中 → 第 3 組有排有日期的
+#        未來事項按日期由近至遠排列 → 已完成（done）沉底。
+#      • 每條左側配置拖曳手柄「⠿」，支援手機觸控與電腦滑鼠上下拉推調位（localStorage["cf_todo_order"] 記憶）；
+#        右側配「✏️」修改按鈕，Tick / Untick 透過 append 追加最新狀態列永久保存；上限最多 30 條。
+# 6. ops_logs（4 欄）與共用 Google Calendar（「Ops」日曆）：支援自然語言增刪改行程，「📅 日程」直出未來 7 日。
+# 7. 本月統計固定格式：千分位逗號＋金額右對齊垂直排列，「**維修 :**」與「**採購 :**」粗體顯示及部門明細。
+# 8. 前端 UI/UX 與互動體驗：
+#    - 全站中英文統一指定 "Microsoft JhengHei UI" 字體；按鈕與輸入框統一 10px 俐落小圓角防吃字；
+#      -webkit-fill-available / 100dvh 貼齊手機可視高度；電腦滑鼠（html.is-pc）白底黑字，手機深色黑底白字；
+#      純白啟動與 PWA Manifest。
+#    - Record 頁底部操作列：📷、📊 Stat（點擊展開 📊 本月統計 / 📅 日程 / 📦 庫存，點完收合）、🔧 維修、
+#      🛒 採購、✅ OK、🗑️ Del；氣泡輕點無彈窗靜音複製；localStorage 記憶最近 10 條對話。
 #
 # 四、Render 部署與環境變數
 # ------------------------------------------------------------------------------
-# 1. 啟動指令：gunicorn app:app（監聽 PORT 預設 10000），免費版休眠喚醒約 20-50 秒。
-# 2. 依賴套件（requirements.txt）：flask, requests, pytz, gunicorn, google-genai, python-dotenv
-# 3. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
-# ==============================================================================
+# 1. 啟動指令：gunicorn app:app（監聽 PORT 預設 10000）；依賴：flask, requests, pytz, gunicorn, google-genai, python-dotenv
+# 2. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
+# === [HEADER B] END ===
+
+
+
 
 
 
 # === [PART 1/6] START ===
-# 功能：開端設定、GAS 試算表（含20秒TTL快取、寫入失效、TO-DO最新狀態合併與上限30條排序）與共用 Google Calendar 讀寫引擎
+# 功能：開端設定、GAS 試算表（含20秒TTL快取、寫入失效、TO-DO三層排序與上限30條）與共用 Google Calendar 讀寫引擎
 import os, re, json, time, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -190,6 +185,7 @@ def write_rows(sheet, rows):
 def get_sorted_todos(todo_rows=None):
     if todo_rows is None:
         _, todo_rows = fetch_sheet("TO-DO")
+    hk_today = datetime.now(pytz.timezone("Asia/Hong_Kong")).strftime("%Y-%m-%d")
     latest_map = {}
     for idx, r in enumerate(todo_rows or [], start=1):
         if not isinstance(r, list) or len(r) < 2: continue
@@ -200,9 +196,20 @@ def get_sorted_todos(todo_rows=None):
         created_s = str(col(r, 3)).strip()
         key = f"{dt_s}|{task_txt}"
         latest_map[key] = {"row_index": idx, "due": dt_s, "task": task_txt, "status": status, "created": created_s}
-    active = [v for v in latest_map.values() if v["status"] != "done"]
-    done_list = [v for v in latest_map.values() if v["status"] == "done"]
-    active.sort(key=lambda x: x["due"])
+
+    def _todo_sort_key(x):
+        d = x["due"]
+        if not d:
+            return (1, "", x["row_index"])
+        d_day = d[:10]
+        if d_day <= hk_today:
+            return (0, d, x["row_index"])
+        return (2, d, x["row_index"])
+
+    valid_items = [v for v in latest_map.values() if v["status"] != "deleted"]
+    active = [v for v in valid_items if v["status"] != "done"]
+    done_list = [v for v in valid_items if v["status"] == "done"]
+    active.sort(key=_todo_sort_key)
     return (active + done_list[-6:])[:30]
 
 def exec_cal_action(payload):
@@ -232,6 +239,10 @@ def get_recent_ops_chat(logs_rows):
         if len(valid) >= 12: break
     return "\n".join(reversed(valid))
 # === [PART 1/6] END ===
+
+
+
+
 
 
 
@@ -866,9 +877,8 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
 
 
 
-
 # === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：預設Land To-Do頁、雙主頁簽切換、本地最後10條記憶、粗體渲染與To-Do編輯勾選）
+# 功能：前端JS引擎（A段：預設Land To-Do頁、雙主頁簽切換、拖曳手柄⠿上下拉推調序、修改與雙向勾選）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
@@ -918,14 +928,62 @@ function toggleStatDrawer(){
   ab.classList.toggle("top-bd", isOpen);
 }
 function splitTodoDisplay(raw){
-  let s=String(raw||"").trim().replace(/^(\d)號/, "0$1號");
-  let m=s.match(/^(\d{2}號\s*星期[一二三四五六日天])\s*(.*)$/);
-  if(m) return {prefix: m[1].replace(/\s+/g, " "), title: m[2] || ""};
+  let s=String(raw||"").trim().replace(/^(\\d)號/, "0$1號");
+  let m=s.match(/^(\\d{2}號\\s*星期[一二三四五六日天])\\s*(.*)$/);
+  if(m) return {prefix: m[1].replace(/\\s+/g, " "), title: m[2] || ""};
   return {prefix: "", title: s};
+}
+function _tdKey(it){ return (it.due || "") + "|" + (it.task || ""); }
+function applySavedTodoOrder(list){
+  let ord=[];
+  try{ ord=JSON.parse(localStorage.getItem("cf_todo_order")||"[]"); }catch(e){ ord=[]; }
+  if(!Array.isArray(ord)||!ord.length) return list;
+  let active=list.filter(x=>x.status!=="done");
+  let done=list.filter(x=>x.status==="done");
+  active.sort((a,b)=>{
+    let ia=ord.indexOf(_tdKey(a)), ib=ord.indexOf(_tdKey(b));
+    if(ia===-1&&ib===-1) return 0;
+    if(ia===-1) return 1;
+    if(ib===-1) return -1;
+    return ia-ib;
+  });
+  return active.concat(done);
+}
+function saveTodoDomOrder(){
+  let keys=Array.from(document.querySelectorAll("#todoList .td-item")).map(el=>el.dataset.key).filter(Boolean);
+  try{ localStorage.setItem("cf_todo_order", JSON.stringify(keys)); }catch(e){}
+}
+function bindTodoDrag(box,row,handle){
+  let dragging=false,startY=0;
+  function onMove(clientY){
+    if(!dragging) return;
+    row.style.transform="translateY("+(clientY-startY)+"px)";
+    let siblings=Array.from(box.querySelectorAll(".td-item:not(.td-dragging)"));
+    for(let sib of siblings){
+      let rect=sib.getBoundingClientRect();
+      if(clientY<rect.top+rect.height/2){ box.insertBefore(row,sib); startY=clientY; row.style.transform="translateY(0)"; return; }
+    }
+    box.appendChild(row); startY=clientY; row.style.transform="translateY(0)";
+  }
+  function onEnd(){
+    if(!dragging) return;
+    dragging=false; row.classList.remove("td-dragging"); row.style.transform=""; row.style.zIndex="";
+    saveTodoDomOrder();
+  }
+  handle.addEventListener("touchstart",e=>{e.stopPropagation();dragging=true;startY=e.touches[0].clientY;row.classList.add("td-dragging");row.style.zIndex="20";},{passive:true});
+  handle.addEventListener("touchmove",e=>{if(dragging){e.preventDefault();onMove(e.touches[0].clientY);}},{passive:false});
+  handle.addEventListener("touchend",onEnd);
+  handle.addEventListener("mousedown",e=>{
+    e.stopPropagation();e.preventDefault();dragging=true;startY=e.clientY;row.classList.add("td-dragging");row.style.zIndex="20";
+    let mm=ev=>onMove(ev.clientY);
+    let mu=()=>{window.removeEventListener("mousemove",mm);window.removeEventListener("mouseup",mu);onEnd();};
+    window.addEventListener("mousemove",mm);window.addEventListener("mouseup",mu);
+  });
 }
 function renderTodoItems(list){
   let box=document.getElementById("todoList");
   if(!list.length){box.innerHTML="<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>";return;}
+  list=applySavedTodoOrder(list);
   box.innerHTML="";
   let tdPref=getTodayPrefix(),tdYmd=getTodayYMD();
   list.forEach(it=>{
@@ -934,9 +992,13 @@ function renderTodoItems(list){
     let isToday=(parts.prefix&&parts.prefix.startsWith(tdPref))||(it.due&&String(it.due||"").startsWith(tdYmd));
     let row=document.createElement("div");
     row.className="td-item"+(isToday&&!isDone?" today":"")+(isDone?" done":"");
-    row.innerHTML="<div class='td-chk'>"+(isDone?"✅":"⬜")+"</div>"+(parts.prefix?"<div class='td-prefix'></div>":"")+"<div class='td-title'></div><button class='td-edit' title='修改'>✏️</button>";
+    row.dataset.key=_tdKey(it);
+    row.innerHTML="<span class='td-drag' title='按住上下拖曳排序' style='cursor:grab;opacity:.55;padding:2px 4px;font-size:16px;user-select:none;touch-action:none'>⠿</span><div class='td-chk'>"+(isDone?"✅":"⬜")+"</div>"+(parts.prefix?"<div class='td-prefix'></div>":"")+"<div class='td-title'></div><button class='td-edit' title='修改'>✏️</button>";
     if(parts.prefix) row.querySelector(".td-prefix").innerText=parts.prefix;
     row.querySelector(".td-title").innerText=parts.title;
+    let dragEl=row.querySelector(".td-drag");
+    dragEl.onclick=e=>e.stopPropagation();
+    bindTodoDrag(box,row,dragEl);
     let editBtn=row.querySelector(".td-edit");
     editBtn.onclick=async(e)=>{
       e.stopPropagation();
