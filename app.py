@@ -1,81 +1,3 @@
-# === [HEADER A] START ===
-# 【OPS 公司行政助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（上篇：架構與效能紀律）】
-#
-# 一、程式碼分段與防截斷規範
-# ------------------------------------------------------------------------------
-# 1. 長度控制：每次修改或輸出程式碼（含 Header 總綱）凡超過 40-50 行必須按功能拆分為多段
-#    （如 HEADER A/B、PART 1/1B/1C/6、PART 5A/5B/5C/6），每段加上清晰起止標記（# === [PART X/6] START/END ===）
-#    與一行中文功能備註；修改任何分段必須輸出 100% 完整逐行版。
-# 2. 全檔模組架構（HEADER A/B ＋ PART 1/6 至 PART 6/6，含插段 1B/1C 及第 5 段 5A/5B/5C）：
-#    - HEADER A & B  ：應用程式規格、雲端運維與 AI 協作總綱。
-#    - PART 1/6      ：開端設定、dotenv 載入、GAS 試算表（並行讀取 + 20秒 TTL 快取 + TO-DO 三層智慧排序）與日曆讀寫。
-#    - PART 1B/6     ：Inventory 6 欄 [日期, 項目, 位置(選填), 數量, 單位, 總數] 結餘計算、入庫/出庫/更新庫存寫入與
-#                       全半形視覺寬度自動對齊格式化引擎（_disp_width / _pad_right）。
-#    - PART 1C/6     ：試算表 #列號 區間查詢（如 Maintenance #40-#50 / 查紀錄）、入表自動回報#列號與已入表修改/刪除。
-#    - PART 2/6      ：CF record 歷史明細修剪、關鍵字搜尋、本月統計（千分位逗號與金額右對齊格式）與未來 7 日日程。
-#    - PART 3/6      ：零硬編碼動態模型抓取（Groq + google-genai 雙引擎）與多模態單據相片呼叫。
-#    - PART 4/6      ：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄聯動/入庫/出庫/更新庫存 + 日曆 + 編號預覽
-#                       1.2.3. 與不/唔/no指定編號修改）與直出攔截引擎。
-#    - PART 5A/5B/5C/6：前端自適應雙主題網頁（Microsoft JhengHei UI 中英統一字體、10px俐落小圓角防吃字、
-#                       手機100%高度貼齊、頂部雙主頁簽 📌 To-Do 與 📝 Record、預設 Land To-Do 頁、To-Do 拖曳手柄 ⠿
-#                       上下拉推調序、Record 底部操作列配可收合 📊 Stat 抽屜）。
-#    - PART 6/6      ：OPS 圖示動態生成、純白 PWA Manifest、Flask 路由（含無日期To-Do支援、/api/cf_todo_edit修改、
-#                       防503保底 TO-DO 新增與永久 Tick/Untick 追加接口）與伺服器啟動入口。
-#
-# 二、AI 模型與效能紀律
-# ------------------------------------------------------------------------------
-# 1. 零硬編碼模型版本：動態過濾預覽/實驗版（preview/exp），優先選用穩定正式版模型（Groq 優先，
-#    Gemini 採用 google-genai SDK 自動降級重試），絕不寫死具體模型版本號。
-# 2. 新版 SDK 圖片傳送規範：所有傳入 google-genai 的 Base64 圖片必須使用 types.Part.from_bytes(...)
-#    標準物件封裝，嚴禁直接傳入原始字典。
-# 3. 效能加速架構：並行讀取 Google Sheets（ThreadPoolExecutor）、20 秒短期 TTL 快取（寫入自動失效）
-#    及非同步背景線程寫入 ops_logs。
-# === [HEADER A] END ===
-
-
-
-# === [HEADER B] START ===
-# 【OPS 公司行政助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（下篇：功能規則、UI與運維）】
-#
-# 三、核心功能、UI 規範與 Google Sheets / Calendar 標準（Asia/Hong_Kong 時區）
-# ------------------------------------------------------------------------------
-# 1. Maintenance（嚴格 6 欄）：[日期(YYYY-MM-DD), 維修部門, 項目, 位置(選填), 費用(純數字), 維修人]
-# 2. Purchasing（嚴格 6 欄） ：[日期(YYYY-MM-DD), 部門, 項目, 數量(純數字), 單價(純數字), 總金額(純數字)]
-#    - 採購模板：「採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：」（位置選填不預佔文字）；
-#      僅當「入庫：」填「入」或明確要求入庫時，同步寫入 Inventory（add 模式累加總數）。
-# 3. Inventory（嚴格 6 欄）  ：[日期(YYYY-MM-DD), 項目, 位置(選填), 數量(變動差額), 單位, 總數]
-#    - 支援「入庫」、「出庫」、「更新庫存」三種操作；透過「📊 Stat」抽屜點選「📦 庫存」直出全半形對齊存貨清單。
-# 4. 編號預覽修改 & 已入表 #列號 區間查詢與修改/刪除（PART 1C/6）：
-#    - 待確認預覽帶「1. 2. 3.」編號，支援「改 1 費用 500」、「刪 2」；入表自動回報#列號。
-#    - 零 AI 調閱「Maintenance #40-#50」或「查紀錄」；精準修改/刪除「改 Maintenance #48 費用 500」。
-# 5. TO-DO 內嵌式隨手時間軸清單（嚴格 4 欄，短期約 7 日內隨手 Reminder，超過一星期放入日程）：
-#    - 預設首頁與無彈窗視圖：一開 App 預設直接顯示「📌 To-Do」頁，頂列設「📌 To-Do」（letter-spacing: 1.5px）
-#      與「📝 Record」雙主頁簽自由切換；支援無日期無限期事項及未來 7 日精準日曆格式化。
-#    - 三層智慧分組排序 ＋ 手動上下拉推調整次序（PART 1 & 5B）：
-#      • 預設三層排序：第 1 組當日（及已過期）置頂（暖焦糖高亮）→ 第 2 組無日期居中 → 第 3 組有排有日期的
-#        未來事項按日期由近至遠排列 → 已完成（done）沉底。
-#      • 每條左側配置拖曳手柄「⠿」，支援手機觸控與電腦滑鼠上下拉推調位（localStorage["cf_todo_order"] 記憶）；
-#        右側配「✏️」修改按鈕，Tick / Untick 透過 append 追加最新狀態列永久保存；上限最多 30 條。
-# 6. ops_logs（4 欄）與共用 Google Calendar（「Ops」日曆）：支援自然語言增刪改行程，「📅 日程」直出未來 7 日。
-# 7. 本月統計固定格式：千分位逗號＋金額右對齊垂直排列，「**維修 :**」與「**採購 :**」粗體顯示及部門明細。
-# 8. 前端 UI/UX 與互動體驗：
-#    - 全站中英文統一指定 "Microsoft JhengHei UI" 字體；按鈕與輸入框統一 10px 俐落小圓角防吃字；
-#      -webkit-fill-available / 100dvh 貼齊手機可視高度；電腦滑鼠（html.is-pc）白底黑字，手機深色黑底白字；
-#      純白啟動與 PWA Manifest。
-#    - Record 頁底部操作列：📷、📊 Stat（點擊展開 📊 本月統計 / 📅 日程 / 📦 庫存，點完收合）、🔧 維修、
-#      🛒 採購、✅ OK、🗑️ Del；氣泡輕點無彈窗靜音複製；localStorage 記憶最近 10 條對話。
-#
-# 四、Render 部署與環境變數
-# ------------------------------------------------------------------------------
-# 1. 啟動指令：gunicorn app:app（監聽 PORT 預設 10000）；依賴：flask, requests, pytz, gunicorn, google-genai, python-dotenv
-# 2. 環境變數：GROQ_API_KEY、GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 5678）
-# === [HEADER B] END ===
-
-
-
-
-
-
 # === [PART 1/6] START ===
 # 功能：開端設定、GAS 試算表（含20秒TTL快取、寫入失效、TO-DO三層排序與上限30條）與共用 Google Calendar 讀寫引擎
 import os, re, json, time, threading, itertools, urllib.parse
@@ -347,8 +269,9 @@ def apply_inventory_ops(inv_ops, cur_date):
 
 
 
+
 # === [PART 1C/6] START ===
-# 功能：OPS 試算表 #列號 區間查詢（如 Maintenance #40-#50）與已入表紀錄精準修改/刪除引擎
+# 功能：OPS 試算表 #列號 區間查詢（如 Maintenance #40-#50）與已入表紀錄雙向語序精準修改/刪除引擎
 OPS_ALIASES = {
     "maintenance": "Maintenance", "維修": "Maintenance",
     "purchasing": "Purchasing", "採購": "Purchasing",
@@ -386,6 +309,9 @@ def _gas_ops_row(sheet_title, payload):
             return False, str(ex)
 
 def handle_ops_range_query(history, clean_txt):
+    kw_rep = handle_ops_keyword_search(history, clean_txt)
+    if kw_rep is not None:
+        return kw_rep
     low = clean_txt.strip().lower()
     if low in ("查紀錄", "最近紀錄", "查編號"):
         out = ["📑 最近已入表紀錄（可用 `改 分頁 #列號 內容` 修改）："]
@@ -395,11 +321,11 @@ def handle_ops_range_query(history, clean_txt):
             for idx in range(start_i, len(rows) + 1):
                 r = rows[idx - 1]
                 if isinstance(r, list) and any(str(x).strip() for x in r):
-                    disp = [norm_date(col(r, 0))] + [str(x).strip() for x in r[1:]]
-                    out.append(f"• [{s_title} #{idx}] " + " | ".join(x for x in disp if x))
+                    disp = _fmt_ops_line(s_title, idx, r, show_sheet=True)
+                    out.append(disp)
         return "\n".join(out) if len(out) > 1 else "📭 目前尚無已入表紀錄。"
 
-    m = re.match(r"^(maintenance|purchasing|inventory|維修|採購|庫存|存貨)\s*#?(\d+)(?:\s*[-~至到]\s*#?(\d+))?\$", low)
+    m = re.match(r"^(maintenance|purchasing|inventory|維修|採購|庫存|存貨)\s*#?(\d+)(?:\s*[-~至到]\s*#?(\d+))?\s*\Z", low)
     if not m:
         return None
     s_title = _resolve_ops_sheet(m.group(1))
@@ -409,31 +335,36 @@ def handle_ops_range_query(history, clean_txt):
     r2 = min(r2, r1 + 49)
     rows = history.get(s_title) or []
     if r1 < 1 or r1 > len(rows):
-        return f"⚠️ `{s_title}` 目前共有 {len(rows)} 列，找不到 `#{r1}`。"
+        return f"⚠️ {s_title} 目前共有 {len(rows)} 列，找不到 #{r1}。"
     end_idx = min(r2, len(rows))
-    lines = [f"📑 **{s_title} #{r1}" + (f"-#{end_idx}**" if end_idx > r1 else "**") + "："]
+    lines = [f"📑 {s_title} #{r1}" + (f"-#{end_idx}" if end_idx > r1 else "") + "："]
     for idx in range(r1, end_idx + 1):
-        r = rows[idx - 1]
-        disp = [norm_date(col(r, 0))] + [str(x).strip() for x in r[1:]]
-        lines.append(f"• `#{idx}` | " + " | ".join(disp))
+        lines.append(_fmt_ops_line(s_title, idx, rows[idx - 1], show_sheet=False))
     return "\n".join(lines)
 
 def handle_ops_edit_or_delete(history, clean_txt):
-    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s+(maintenance|purchasing|inventory|維修|採購|庫存|存貨)\s*#?(\d+)\s*(.*)\$", clean_txt.strip(), flags=re.I)
-    if not m:
-        return None
-    op, s_title, row_idx, edit_spec = m.group(1).lower(), _resolve_ops_sheet(m.group(2)), int(m.group(3)), (m.group(4) or "").strip()
+    txt_s = clean_txt.strip()
+    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s*(maintenance|purchasing|inventory|維修|採購|庫存|存貨)\s*#?(\d+)\s*(.*)", txt_s, flags=re.I | re.S)
+    if m:
+        op, raw_sh, row_s, edit_spec = m.group(1).lower(), m.group(2), m.group(3), (m.group(4) or "").strip()
+    else:
+        m2 = re.match(r"^(maintenance|purchasing|inventory|維修|採購|庫存|存貨)\s*#?(\d+)\s*(刪|刪除|del|delete|改|修改|update)\s*(.*)", txt_s, flags=re.I | re.S)
+        if not m2:
+            return None
+        raw_sh, row_s, op, edit_spec = m2.group(1), m2.group(2), m2.group(3).lower(), (m2.group(4) or "").strip()
+
+    s_title, row_idx = _resolve_ops_sheet(raw_sh), int(row_s)
     rows = history.get(s_title) or []
     if row_idx < 2 or row_idx > len(rows):
-        return f"⚠️ `{s_title}` 第 `#{row_idx}` 列不存在或為標題列（有效範圍 `#2`–`#{len(rows)}`）。"
+        return f"⚠️ {s_title} 第 #{row_idx} 列不存在或為標題列（有效範圍 #2–#{len(rows)}）。"
     old_row = [norm_date(col(rows[row_idx - 1], 0))] + [str(x).strip() for x in rows[row_idx - 1][1:]]
 
     if op in ("刪", "刪除", "del", "delete"):
         ok, err = _gas_ops_row(s_title, {"action": "delete", "row_index": row_idx})
-        return f"🗑️ 已從 **{s_title}** 刪除 `#{row_idx}`（原內容：{' | '.join(old_row)}）！" if ok else f"⚠️ 刪除失敗：{err}"
+        return f"🗑️ 已從 {s_title} 刪除 #{row_idx}（原內容：{' | '.join(old_row)}）！" if ok else f"⚠️ 刪除失敗：{err}"
 
     if not edit_spec:
-        return f"⚠️ 請在 `#{row_idx}` 後面寫明要修改的內容，例如：`改 {s_title} #{row_idx} 費用 500`"
+        return f"⚠️ 請在 #{row_idx} 後面寫明要修改的內容，例如：`改 {s_title} #{row_idx} 費用 500`"
 
     sys_p = (
         f"你係 Google Sheets 單列精準修改器。分頁名稱：`{s_title}`，列號：`#{row_idx}`。\n"
@@ -450,17 +381,96 @@ def handle_ops_edit_or_delete(history, clean_txt):
         ok, err = _gas_ops_row(s_title, {"action": "update", "row_index": row_idx, "row": new_row})
         if not ok:
             return f"⚠️ 更新試算表失敗：{err}"
-        return f"✅ 已更新 **{s_title} #{row_idx}**：\n• 原：{' | '.join(str(x) for x in old_row)}\n• 新：{' | '.join(str(x) for x in new_row)}"
+        return f"✅ 已更新 {s_title} #{row_idx}：\n• 原：{' | '.join(str(x) for x in old_row)}\n• 新：{' | '.join(str(x) for x in new_row)}"
     except Exception as ex:
         return f"⚠️ 修改失敗：{str(ex)}"
 # === [PART 1C/6] END ===
 
 
 
+# === [PART 1D/6] START ===
+# 功能：OPS 零AI消耗關鍵字搜尋（查/找 分頁 關鍵字，最近30條）、$00.00金額格式化與全半形垂直對齊引擎
+def _ops_vw(s):
+    return sum(2 if ord(ch) > 127 else 1 for ch in str(s or ""))
+
+def _ops_pad_r(s, w):
+    txt = str(s or "")
+    return txt + " " * max(0, w - _ops_vw(txt))
+
+def _fmt_ops_line(s_title, idx, r, show_sheet=False):
+    prefix = f"{s_title} #{idx}" if show_sheet else f"#{idx}"
+    d_str = norm_date(col(r, 0))
+    if s_title == "Maintenance" and len(r) >= 5:
+        dept, item, loc = str(col(r, 1)).strip(), str(col(r, 2)).strip(), str(col(r, 3)).strip()
+        fee_s = f"${parse_num(col(r, 4)):,.2f}"
+        who = str(col(r, 5)).strip()
+        parts = [prefix, d_str, dept, item] + ([loc] if loc else []) + [fee_s] + ([who] if who else [])
+        return " | ".join(parts)
+    if s_title == "Purchasing" and len(r) >= 6:
+        dept, item = str(col(r, 1)).strip(), str(col(r, 2)).strip()
+        qty_s = f"{parse_num(col(r, 3)):g}"
+        up_s = f"${parse_num(col(r, 4)):,.2f}"
+        tot_s = f"${parse_num(col(r, 5)):,.2f}"
+        return " | ".join([prefix, d_str, dept, item, qty_s, up_s, tot_s])
+    vals = [d_str] + [str(x).strip() for x in r[1:] if str(x).strip()]
+    return f"{prefix} | " + " | ".join(vals)
+
+def handle_ops_keyword_search(history, clean_txt):
+    m_kw = re.match(r"^(?:查|找)\s*(?:(maintenance|purchasing|inventory|維修|採購|庫存|存貨)\s+)?(.+)", clean_txt.strip(), flags=re.I | re.S)
+    if not m_kw or re.match(r"^(?:紀錄|編號)\Z", m_kw.group(2).strip()):
+        return None
+    s_raw = m_kw.group(1) or ""
+    kw_raw = m_kw.group(2).strip()
+    kws = [k.lower() for k in re.split(r"\s+", kw_raw) if k]
+    target_sheets = (_resolve_ops_sheet(s_raw),) if s_raw else ("Maintenance", "Purchasing", "Inventory")
+    hits = list()
+    money_sum = 0.0
+    for s_title in target_sheets:
+        rows = history.get(s_title) or []
+        for idx in range(len(rows), 1, -1):
+            r = rows[idx - 1]
+            if not isinstance(r, list):
+                continue
+            disp_r = [norm_date(col(r, 0))] + [str(x).strip() for x in r[1:]]
+            row_str = " | ".join(disp_r)
+            if all(k in row_str.lower() for k in kws):
+                hits.append((s_title, idx, r))
+                if s_title == "Maintenance" and len(r) >= 5:
+                    money_sum += parse_num(col(r, 4))
+                elif s_title == "Purchasing" and len(r) >= 6:
+                    money_sum += parse_num(col(r, 5))
+                if len(hits) >= 30:
+                    break
+        if len(hits) >= 30:
+            break
+
+    scope_lbl = s_raw if s_raw else "全部分頁"
+    if not hits:
+        return f"🔍 在「{scope_lbl}」找不到與「{kw_raw}」相關的紀錄。"
+
+    show_sh = not bool(s_raw)
+    if s_raw and _resolve_ops_sheet(s_raw) == "Purchasing":
+        rows_fmt = [(f"#{idx}", norm_date(col(r, 0)), str(col(r, 1)).strip(), str(col(r, 2)).strip(), f"{parse_num(col(r, 3)):g}", f"${parse_num(col(r, 4)):,.2f}", f"${parse_num(col(r, 5)):,.2f}") for _, idx, r in hits]
+        w0 = max(_ops_vw(x[0]) for x in rows_fmt)
+        w2 = max(_ops_vw(x[2]) for x in rows_fmt)
+        w3 = max(_ops_vw(x[3]) for x in rows_fmt)
+        w4 = max(_ops_vw(x[4]) for x in rows_fmt)
+        w5 = max(_ops_vw(x[5]) for x in rows_fmt)
+        w6 = max(_ops_vw(x[6]) for x in rows_fmt)
+        lines = [f"{_ops_pad_r(x[0], w0)} | {x[1]} | {_ops_pad_r(x[2], w2)} | {_ops_pad_r(x[3], w3)} | {x[4].rjust(w4)} | {x[5].rjust(w5)} | {x[6].rjust(w6)}" for x in rows_fmt]
+    else:
+        lines = [_fmt_ops_line(st, idx, r, show_sheet=show_sh) for st, idx, r in hits]
+
+    header = f"🔍「{scope_lbl}」搜尋「{kw_raw}」最近 {len(hits)} 條紀錄"
+    if not s_raw or _resolve_ops_sheet(s_raw) in ("Maintenance", "Purchasing"):
+        header += f"（合計：${money_sum:,.2f}）"
+    return header + "：\n" + "\n".join(lines)
+# === [PART 1D/6] END ===
 
 
-# === [PART 2/6] START ===
-# 功能：過去365日明細修剪、關鍵字搜尋、本月統計（千分位逗號與金額右對齊格式）與未來7日共用日程格式化引擎
+
+# === [PART 2A/6] START ===
+# 功能：過去365日明細修剪、關鍵字搜尋與本月統計（千分位逗號、$00.00兩位小數與金額右對齊格式）
 def get_all_history_trimmed(history, cur_date):
     try:
         cutoff = (datetime.strptime(cur_date, "%Y-%m-%d") - timedelta(days=365)).strftime("%Y-%m-%d")
@@ -494,7 +504,7 @@ def search_history_records(history, query_text):
     return list(itertools.islice(matches, 0, 30))
 
 def fmt_money(val):
-    return f"{int(val):,}" if val == int(val) else f"{val:,.1f}"
+    return f"{float(val):,.2f}"
 
 def compute_cf_stats(history, cur_date):
     cur_month = cur_date[:7]
@@ -527,17 +537,17 @@ def compute_cf_stats(history, cur_date):
     top_strs = [fmt_money(maint_month), fmt_money(purch_month), fmt_money(tot_month)]
     w_top = max(len(s) for s in top_strs) + 1
     head_block = (
-        f"維修 : ${top_strs[0].rjust(w_top)}\n"
-        f"採購 : ${top_strs[1].rjust(w_top)}\n"
+        f"維修 : \${top_strs[0].rjust(w_top)}\n"
+        f"採購 : \${top_strs[1].rjust(w_top)}\n"
         f"---------------\n"
-        f"合共 : ${top_strs[2].rjust(w_top)}"
+        f"合共 : \${top_strs[2].rjust(w_top)}"
     )
 
     if maint_by_dept:
         m_items = [(k, cnt, fmt_money(amt)) for k, (cnt, amt) in maint_by_dept.items()]
         wm_d = max(_disp_width(x[0]) for x in m_items) + 1
         wm_a = max(len(x[2]) for x in m_items) + 1
-        m_lines = [f"{_pad_right(k, wm_d)}{cnt}次 共 ${s.rjust(wm_a)}" for k, cnt, s in m_items]
+        m_lines = [f"{_pad_right(k, wm_d)}{cnt}次 共 \${s.rjust(wm_a)}" for k, cnt, s in m_items]
     else:
         m_lines = ["無紀錄"]
 
@@ -545,13 +555,20 @@ def compute_cf_stats(history, cur_date):
         p_items = [(k, fmt_money(amt)) for k, amt in purch_by_dept.items()]
         wp_d = max(_disp_width(x[0]) for x in p_items) + 2
         wp_a = max(len(x[1]) for x in p_items) + 1
-        p_lines = [f"{_pad_right(k, wp_d)}${s.rjust(wp_a)}" for k, s in p_items]
+        p_lines = [f"{_pad_right(k, wp_d)}\${s.rjust(wp_a)}" for k, s in p_items]
     else:
         p_lines = ["無紀錄"]
 
     summary_txt = f"{head_block}\n\n**維修 :**\n" + "\n".join(m_lines) + "\n\n**採購 :**\n" + "\n".join(p_lines)
-    return {"summary_txt": summary_txt, "maint_all_time": round(maint_total, 1), "purch_all_time": round(purch_total, 1)}
+    return {"summary_txt": summary_txt, "maint_all_time": round(maint_total, 2), "purch_all_time": round(purch_total, 2)}
+# === [PART 2A/6] END ===
 
+
+
+
+
+# === [PART 2B/6] START ===
+# 功能：未來7日共用Google Calendar日程格式化引擎
 def format_upcoming_cal(events, cur_date):
     hk_tz = pytz.timezone("Asia/Hong_Kong")
     base_dt = datetime.strptime(cur_date, "%Y-%m-%d")
@@ -576,7 +593,9 @@ def format_upcoming_cal(events, cur_date):
         header = f"{dt_obj.day} {dt_obj.strftime('%b (%a)')}"
         out.append(header + "\n" + "\n".join(grouped[d_key]))
     return "\n\n".join(out)
-# === [PART 2/6] END ===
+# === [PART 2B/6] END ===
+
+
 
 
 
@@ -659,8 +678,9 @@ def call_ai(prompt_text, sys_prompt, img_b64_list=None, as_json=True):
 
 
 
-# === [PART 4/6] START ===
-# 功能：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄 + 日曆 + 編號預覽與#列號區間修改）與直出攔截引擎
+
+# === [PART 4A/6] START ===
+# 功能：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄 + 日曆 + 編號預覽與#列號區間修改）
 CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、Inventory 庫存與共用 Google Calendar）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "inv_ops": [{"mode": "add 或 sub 或 set", "item": "項目名稱", "qty": 數量純數字, "unit": "單位如條/盒/支/包/個", "loc": "位置(無填則留空字串)"}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "reply": ""}
 規則：
@@ -673,7 +693,22 @@ CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、Inv
    - 「更新庫存」（如「更新庫存 發熱線 5條 13號」）：mode 填 "set"，qty 為最新總數 5，unit 填 "條"，loc 填 "13號"。
 4. 日程管理（cal_ops）：
    - 僅當用戶明確要求 mark 日曆、請假、預約師傅或更改/取消現有日曆活動時輸出 cal_add 或 cal_update。
-5. 若 intent 為 query，核對歷史紀錄、現有庫存與未來日程，用專業簡潔廣東話回答。"""
+5. 若 intent 為 query，核對歷史紀錄、現有庫存與未來日程，用專業簡潔廣東話回答（不要使用 ** 星號）。"""
+# === [PART 4A/6] END ===
+
+
+
+# === [PART 4B/6] START ===
+# 功能：OPS 直出攔截引擎與編號預覽卡片生成（統一 $00.00 兩位小數金額格式與無星號排版）
+def _fmt_ops_preview_row(sheet_name, r):
+    vals = [str(x).strip() for x in r]
+    if sheet_name == "Maintenance" and len(vals) >= 5:
+        vals[4] = f"${parse_num(vals[4]):,.2f}"
+    elif sheet_name == "Purchasing" and len(vals) >= 6:
+        vals[3] = f"{parse_num(vals[3]):g}"
+        vals[4] = f"${parse_num(vals[4]):,.2f}"
+        vals[5] = f"${parse_num(vals[5]):,.2f}"
+    return " | ".join(x for x in vals if x)
 
 def process_message(user_id, text, img_b64_list=None, mode="chat"):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
@@ -749,13 +784,14 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         rep = res.get("reply") or "收到。"
     elif res.get("missing"):
         PENDING_ACTIONS[user_id] = {"writes": writes, "inv_ops": inv_ops, "cal_ops": cal_ops}
-        rep = f"⚠️ 請先補充以下資料再執行：**{ '、'.join(res.get('missing')) }**"
+        rep = f"⚠️ 請先補充以下資料再執行：{'、'.join(res.get('missing'))}"
     elif writes or inv_ops or cal_ops:
         PENDING_ACTIONS[user_id] = {"writes": writes, "inv_ops": inv_ops, "cal_ops": cal_ops}
         pretty, idx = [], 1
         for w in writes:
+            sh_n = w.get("sheet", "")
             for r in w.get("rows", []):
-                pretty.append(f"{idx}. [{w.get('sheet','')}] " + " | ".join(str(x) for x in r))
+                pretty.append(f"{idx}. [{sh_n}] {_fmt_ops_preview_row(sh_n, r)}")
                 idx += 1
         for iv in inv_ops:
             m_tag = {"add": "入庫", "sub": "出庫", "set": "更新庫存"}.get(iv.get("mode", "add"), "庫存")
@@ -770,13 +806,13 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
             t_disp = c.get("start", "")[:10] if c.get("all_day") else c.get("start", "")[:16].replace("T", " ")
             pretty.append(f"{idx}. [{tag}] {t_disp} | {c.get('title','')}")
             idx += 1
-        rep = "📋 **預覽確認（回覆 `ok` 執行，或輸入編號修改如 `改 1 費用 500`）：**\n" + "\n".join(pretty)
+        rep = "📋 預覽確認（按「✅ OK」執行，或輸入編號修改如 `改 1 費用 500`）：\n" + "\n".join(pretty)
     else:
         rep = res.get("reply") or "⚠️ 無法識別內容，請補充細節。"
 
     push_ops_log("u", text or "[相片]", ts_full); push_ops_log("b", rep, ts_full)
     return rep
-# === [PART 4/6] END ===
+# === [PART 4B/6] END ===
 
 
 
