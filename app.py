@@ -1,49 +1,55 @@
 # === [PART 1/6] START ===
-# 功能：OPS 系統基礎設定、dotenv載入、GAS試算表讀寫快取引擎與時間標準化
-import os
-import re
-import json
-import time
-import base64
-import threading
+# 功能：開端設定、GAS 試算表（含20秒TTL快取、寫入失效與上限30條）與共用 Google Calendar 讀寫引擎
+import os, re, json, time, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-import pytz
-import requests
-from flask import Flask, request, jsonify, render_template_string
+import pytz, requests
 from google import genai
 from google.genai import types
+from flask import Flask, request, jsonify, render_template_string
+from dotenv import load_dotenv
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except Exception:
-    pass
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
+APP_PIN = os.environ.get("APP_PIN", "5678")
 
 app = Flask(__name__)
-APP_PIN = os.environ.get("APP_PIN", "1110")
-GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL", "").strip()
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+WRITE_LOCK = threading.Lock()
+PENDING_ACTIONS = {}
+CACHE_TTL = 20.0
+CACHE_LOCK = threading.Lock()
+SHEET_CACHE = {}
 
-_CACHE_LOCK = threading.Lock()
-_SHEET_CACHE = {}
-CACHE_TTL = 25
+def invalidate_sheet_cache(sheet=None):
+    with CACHE_LOCK:
+        if sheet is None:
+            SHEET_CACHE.clear()
+        else:
+            SHEET_CACHE.pop(str(sheet).strip(), None)
 
-def get_hk_now():
-    return datetime.now(pytz.timezone("Asia/Hong_Kong"))
+def col(row, idx):
+    return next(itertools.islice(row, idx, idx + 1), "")
 
-def norm_dt_str(val):
-    s = str(val or "").strip()
-    if not s:
-        return ""
-    m_iso = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", s)
-    if m_iso:
+def norm_date(val):
+    s = str(val).strip()
+    if "T" in s and s.endswith("Z"):
         try:
-            dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
-            return dt.strftime("%Y-%m-%d %H:%M")
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00")) + timedelta(hours=8)
+            return dt.strftime("%Y-%m-%d")
         except Exception:
             pass
+    m = re.search(r"(\d{4})[-/\s](\d{1,2})[-/\s](\d{1,2})", s)
+    return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else s
+
+def norm_dt_str(val):
+    s = str(val).strip()
+    m_iso = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", s)
+    if m_iso:
+        dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
+        return dt.strftime("%Y-%m-%d %H:%M")
     m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}))?", s)
     if m:
         hh = int(m.group(4)) if m.group(4) else 23
@@ -51,64 +57,81 @@ def norm_dt_str(val):
         return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d} {hh:02d}:{mm:02d}"
     return s
 
-def col(r, i):
-    return r[i] if isinstance(r, list) and len(r) > i else ""
+def parse_num(val):
+    m = re.search(r"[-+]?[\d.]+", str(val))
+    return float(m.group()) if m else 0.0
 
-def invalidate_cache(sheet_name=None):
-    with _CACHE_LOCK:
-        if sheet_name:
-            _SHEET_CACHE.pop(sheet_name, None)
-        else:
-            _SHEET_CACHE.clear()
-
-def fetch_sheet(sheet_name, force=False):
-    if not GAS_WEBAPP_URL:
-        return None, []
-    now = time.time()
-    if not force:
-        with _CACHE_LOCK:
-            cached = _SHEET_CACHE.get(sheet_name)
-            if cached and (now - cached[0] < CACHE_TTL):
-                return cached[1], cached[2]
+def fetch_sheet(name):
+    key = str(name).strip()
+    now = time.monotonic()
+    with CACHE_LOCK:
+        cached = SHEET_CACHE.get(key)
+        if cached and (now - cached[0]) < CACHE_TTL:
+            return name, list(cached[1])
     try:
-        r = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=12)
-        d = r.json()
-        rows = d.get("rows", []) if isinstance(d, dict) else []
-        actual = d.get("sheet", sheet_name) if isinstance(d, dict) else sheet_name
-        with _CACHE_LOCK:
-            _SHEET_CACHE[sheet_name] = (now, actual, rows)
-        return actual, rows
+        params = {"action": "get_cal"} if name == "Calendar" else {"sheet": name}
+        r = requests.get(GAS_WEBAPP_URL, params=params, timeout=12)
+        if r.status_code == 200:
+            d = r.json()
+            if name == "Calendar":
+                rows = d.get("events", []) if isinstance(d, dict) else []
+            elif isinstance(d, list):
+                rows = d
+            elif isinstance(d, dict):
+                rows = d.get("values") or d.get("data") or []
+            else:
+                rows = []
+            with CACHE_LOCK:
+                SHEET_CACHE[key] = (time.monotonic(), list(rows))
+            return name, list(rows)
     except Exception:
-        with _CACHE_LOCK:
-            cached = _SHEET_CACHE.get(sheet_name)
-            if cached:
-                return cached[1], cached[2]
-        return None, []
+        pass
+    return name, []
 
-def fetch_sheets_parallel(names):
-    res = {}
-    with ThreadPoolExecutor(max_workers=len(names)) as ex:
-        futs = {ex.submit(fetch_sheet, n): n for n in names}
-        for f in futs:
-            n = futs[f]
-            try:
-                res[n] = f.result()
-            except Exception:
-                res[n] = (None, [])
-    return res
+def read_all_sheets():
+    sheets = ["Maintenance", "Purchasing", "Inventory", "ops_logs", "Calendar", "TO-DO"]
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        return dict(ex.map(fetch_sheet, sheets))
 
-def write_rows(sheet_name, rows):
-    if not GAS_WEBAPP_URL or not rows:
-        return False
-    try:
-        r = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet_name, "rows": rows}, timeout=15)
-        ok = r.status_code == 200 and r.json().get("ok", False)
-        if ok:
-            invalidate_cache(sheet_name)
-        return ok
-    except Exception:
-        return False
+def write_rows(sheet, rows):
+    with WRITE_LOCK:
+        try:
+            if not rows: return True
+            invalidate_sheet_cache(sheet)
+            res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet, "rows": rows}, timeout=15)
+            invalidate_sheet_cache(sheet)
+            return res.status_code == 200
+        except Exception:
+            return False
+
+def exec_cal_action(payload):
+    with WRITE_LOCK:
+        try:
+            invalidate_sheet_cache("Calendar")
+            res = requests.post(GAS_WEBAPP_URL, json=payload, timeout=15)
+            invalidate_sheet_cache("Calendar")
+            d = res.json() if res.status_code == 200 else {}
+            if d.get("ok"): return True, ""
+            return False, d.get("error") or f"HTTP {res.status_code}"
+        except Exception as ex:
+            return False, str(ex)
+
+def push_ops_log(role, txt, ts_str, note="chat"):
+    clean_txt = str(txt).strip()[:1500]
+    invalidate_sheet_cache("ops_logs")
+    threading.Thread(target=write_rows, args=("ops_logs", [[role, clean_txt, ts_str, note]]), daemon=True).start()
+
+def get_recent_ops_chat(logs_rows):
+    valid = []
+    for r in reversed(logs_rows or []):
+        if not isinstance(r, list) or len(r) < 2: continue
+        if str(col(r, 3)).strip() == "clear": break
+        role = "用戶" if str(col(r, 0)).strip() == "u" else "秘書"
+        valid.append(f"{role}: {str(col(r, 1)).strip()}")
+        if len(valid) >= 12: break
+    return "\n".join(reversed(valid))
 # === [PART 1/6] END ===
+
 
 
 
