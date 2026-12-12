@@ -656,7 +656,7 @@ CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、Inv
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "inv_ops": [{"mode": "add 或 sub 或 set", "item": "項目名稱", "qty": 數量純數字, "unit": "單位如條/盒/支/包/個", "loc": "位置(無填則留空字串)"}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "reply": ""}
 規則：
 1. Maintenance 維修表（嚴格 6 欄）：日期(YYYY-MM-DD) | 維修部門 | 項目 | 位置 | 費用(純數字如 450 或 0) | 維修人（必填：維修部門、項目、費用、維修人；位置選填填 ""；免費填 0；日期預設今日）。
-2. Purchasing 採購表（嚴格 6 欄）：日期(YYYY-MM-DD) | 部門 | 項目 | 數量(純數字) | 單價(純數字或空字串"") | 總金額(純數字)（必填：部門、項目、數量，以及「單價」或「總金額」其中一項即可！若只填總金額而單價留空，單價欄必須保持空字串 ""，絕對不要反推計算單價，也不要將單價列入 missing；若只填單價未填總金額，則以 數量×單價 計算總金額）。
+2. Purchasing 採購表（嚴格 6 欄）：日期(YYYY-MM-DD) | 部門 | 項目 | 數量(純數字) | 單價(純數字或空字串"") | 總金額(純數字或空字串"")（必填：部門、項目、數量，以及「單價」或「總金額」其中一項即可！絕對不要自己做任何乘除計數：用戶有填單價就填單價、沒填就留空字串 ""；用戶有填總金額就填總金額、沒填就留空字串 ""，絕對不要將單價列入 missing）。
    - 採購聯動入庫規則（極重要）：若採購輸入中有寫「入庫：入」（或明確說明要入庫），除寫入 Purchasing 外，必須同時在 inv_ops 加入一筆 {"mode": "add", "item": 項目, "qty": 數量, "unit": 單位(若有), "loc": 位置(若有)}；若「入庫：」留空、寫「否」或無提及入庫，inv_ops 必須為 []！
 3. Inventory 庫存直接指令（inv_ops）：
    - 「入庫」（如「發熱線入庫 2條 13號」）：mode 填 "add"，qty 為正數 2，unit 填 "條"，loc 填 "13號"。
@@ -691,18 +691,25 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
     if clean_cmd in ["ok", "confirm", "確認", "好", "入表", "yes"]:
         pending = PENDING_ACTIONS.pop(user_id, None)
         if not pending: return "目前沒有待確認的公司紀錄、庫存或日程。"
-        tags, ok_w = [], True
+        done_parts, ok_w = [], True
         for w in pending.get("writes", []):
-            if w.get("sheet") and w.get("rows"):
-                ok_one, tag_one = write_rows_with_tag(w.get("sheet"), w.get("rows", []))
+            sh_n = w.get("sheet", "")
+            if sh_n and w.get("rows"):
+                ok_one, tag_one = write_rows_with_tag(sh_n, w.get("rows", []))
                 if not ok_one: ok_w = False
-                elif tag_one: tags.append(tag_one)
-        ok_i = apply_inventory_ops(pending.get("inv_ops", []), cur_date)
-        cal_res = [exec_cal_action(c) for c in pending.get("cal_ops", [])]
+                else: done_parts.append(f"寫入 {sh_n}（{tag_one}）" if tag_one else f"寫入 {sh_n}")
+        inv_list = pending.get("inv_ops", [])
+        ok_i = apply_inventory_ops(inv_list, cur_date)
+        if ok_i and inv_list:
+            done_parts.append("更新 Inventory 庫存")
+        cal_list = pending.get("cal_ops", [])
+        cal_res = [exec_cal_action(c) for c in cal_list]
         ok_c = all(x[0] for x in cal_res)
         err_c = "; ".join(x[1] for x in cal_res if not x[0])
-        tag_str = f"（{'、'.join(tags)}）" if tags else ""
-        rep = f"✅ 已正式寫入 CF record{tag_str} / 更新庫存 / 同步日曆！" if (ok_w and ok_i and ok_c) else f"⚠️ 寫入失敗：{err_c or '試算表連線異常'}"
+        if ok_c and cal_list:
+            done_parts.append("同步 Calendar 日曆")
+        done_txt = " / ".join(done_parts) or "完成操作"
+        rep = f"✅ 已正式{done_txt}！" if (ok_w and ok_i and ok_c) else f"⚠️ 寫入失敗：{err_c or '試算表連線異常'}"
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 
@@ -737,6 +744,7 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
 # === [PART 4B1/6] END ===
+
 
 
 
