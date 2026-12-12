@@ -650,14 +650,13 @@ def call_ai(prompt_text, sys_prompt, img_b64_list=None, as_json=True):
 
 
 
-
 # === [PART 4A/6] START ===
 # 功能：CF_PROMPT 結構化指令（雙表6欄 + Inventory 6欄 + 日曆 + 編號預覽與#列號區間修改）
 CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、Inventory 庫存與共用 Google Calendar）。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "Maintenance 或 Purchasing", "rows": [["欄1", "欄2"]]}], "inv_ops": [{"mode": "add 或 sub 或 set", "item": "項目名稱", "qty": 數量純數字, "unit": "單位如條/盒/支/包/個", "loc": "位置(無填則留空字串)"}], "cal_ops": [{"action": "cal_add 或 cal_update", "id": "舊活動id(僅update填)", "delete": false, "title": "標題", "all_day": true, "start": "ISO時間如2026-12-01T15:00:00+08:00", "end": "ISO時間", "location": ""}], "reply": ""}
 規則：
 1. Maintenance 維修表（嚴格 6 欄）：日期(YYYY-MM-DD) | 維修部門 | 項目 | 位置 | 費用(純數字如 450 或 0) | 維修人（必填：維修部門、項目、費用、維修人；位置選填填 ""；免費填 0；日期預設今日）。
-2. Purchasing 採購表（嚴格 6 欄）：日期(YYYY-MM-DD) | 部門 | 項目 | 數量(純數字) | 單價(純數字) | 總金額(純數字)（必填：部門、項目、數量、單價、總金額；數量＋單價/總金額自動互相計算）。
+2. Purchasing 採購表（嚴格 6 欄）：日期(YYYY-MM-DD) | 部門 | 項目 | 數量(純數字) | 單價(純數字或空字串"") | 總金額(純數字)（必填：部門、項目、數量，以及「單價」或「總金額」其中一項即可！若只填總金額而單價留空，單價欄必須保持空字串 ""，絕對不要反推計算單價，也不要將單價列入 missing；若只填單價未填總金額，則以 數量×單價 計算總金額）。
    - 採購聯動入庫規則（極重要）：若採購輸入中有寫「入庫：入」（或明確說明要入庫），除寫入 Purchasing 外，必須同時在 inv_ops 加入一筆 {"mode": "add", "item": 項目, "qty": 數量, "unit": 單位(若有), "loc": 位置(若有)}；若「入庫：」留空、寫「否」或無提及入庫，inv_ops 必須為 []！
 3. Inventory 庫存直接指令（inv_ops）：
    - 「入庫」（如「發熱線入庫 2條 13號」）：mode 填 "add"，qty 為正數 2，unit 填 "條"，loc 填 "13號"。
@@ -670,16 +669,17 @@ CF_PROMPT = """你係專業公司行政秘書（管理 CF record 資料庫、Inv
 
 
 
-# === [PART 4B/6] START ===
-# 功能：OPS 直出攔截引擎與編號預覽卡片生成（統一 $00.00 兩位小數金額格式與無星號排版）
+
+# === [PART 4B1/6] START ===
+# 功能：OPS 預覽金額格式化與確認/取消/直出統計查詢攔截引擎
 def _fmt_ops_preview_row(sheet_name, r):
     vals = [str(x).strip() for x in r]
     if sheet_name == "Maintenance" and len(vals) >= 5:
         vals[4] = f"${parse_num(vals[4]):,.2f}"
     elif sheet_name == "Purchasing" and len(vals) >= 6:
         vals[3] = f"{parse_num(vals[3]):g}"
-        vals[4] = f"${parse_num(vals[4]):,.2f}"
-        vals[5] = f"${parse_num(vals[5]):,.2f}"
+        vals[4] = f"${parse_num(vals[4]):,.2f}" if vals[4] != "" else ""
+        vals[5] = f"${parse_num(vals[5]):,.2f}" if vals[5] != "" else ""
     return " | ".join(x for x in vals if x)
 
 def process_message(user_id, text, img_b64_list=None, mode="chat"):
@@ -736,7 +736,13 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
         rep = format_inventory_list(history.get("Inventory"))
         push_ops_log("u", text, ts_full); push_ops_log("b", rep, ts_full)
         return rep
+# === [PART 4B1/6] END ===
 
+
+
+
+# === [PART 4B2/6] START ===
+# 功能：AI 結構化解析與編號預覽卡片生成（自動過濾單價必填追問）
     inv_state = get_inventory_state(history.get("Inventory"))
     prev_pending = PENDING_ACTIONS.get(user_id)
     is_edit_pending = bool(prev_pending) and (
@@ -751,12 +757,13 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
     prompt = f"香港時間：{ts_full} ({hk_now.strftime('%A')})\n現有庫存狀態：{json.dumps(inv_state, ensure_ascii=False)}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n未來30日現有日程：{json.dumps(history.get('Calendar', []), ensure_ascii=False)}\n關鍵字搜尋命中紀錄：{json.dumps(search_history_records(history, text), ensure_ascii=False)}\n過去365日完整明細：{json.dumps(get_all_history_trimmed(history, cur_date), ensure_ascii=False)}\n最近對話上下文：\n{get_recent_ops_chat(history.get('ops_logs', []))}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n{edit_hint}用戶輸入：{text}"
     res = call_ai(prompt, CF_PROMPT, img_b64_list, as_json=True)
     writes, inv_ops, cal_ops = res.get("writes") or [], res.get("inv_ops") or [], res.get("cal_ops") or []
+    missing_list = [m for m in (res.get("missing") or []) if str(m).strip() != "單價"]
 
     if res.get("intent") == "query" and not is_edit_pending:
         rep = res.get("reply") or "收到。"
-    elif res.get("missing"):
+    elif missing_list:
         PENDING_ACTIONS[user_id] = {"writes": writes, "inv_ops": inv_ops, "cal_ops": cal_ops}
-        rep = f"⚠️ 請先補充以下資料再執行：{'、'.join(res.get('missing'))}"
+        rep = f"⚠️ 請先補充以下資料再執行：{'、'.join(missing_list)}"
     elif writes or inv_ops or cal_ops:
         PENDING_ACTIONS[user_id] = {"writes": writes, "inv_ops": inv_ops, "cal_ops": cal_ops}
         pretty, idx = [], 1
@@ -784,8 +791,7 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
     push_ops_log("u", text or "[相片]", ts_full); push_ops_log("b", rep, ts_full)
     return rep
-# === [PART 4B/6] END ===
-
+# === [PART 4B2/6] END ===
 
 
 
