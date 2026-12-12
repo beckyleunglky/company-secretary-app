@@ -1,55 +1,49 @@
 # === [PART 1/6] START ===
-# 功能：開端設定、GAS 試算表（含20秒TTL快取、寫入失效、TO-DO三層排序與上限30條）與共用 Google Calendar 讀寫引擎
-import os, re, json, time, threading, itertools, urllib.parse
+# 功能：OPS 系統基礎設定、dotenv載入、GAS試算表讀寫快取引擎與時間標準化
+import os
+import re
+import json
+import time
+import base64
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-import pytz, requests
+import pytz
+import requests
+from flask import Flask, request, jsonify, render_template_string
 from google import genai
 from google.genai import types
-from flask import Flask, request, jsonify, render_template_string
-from dotenv import load_dotenv
 
-load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
-
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
-GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
-APP_PIN = os.environ.get("APP_PIN", "5678")
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except Exception:
+    pass
 
 app = Flask(__name__)
-WRITE_LOCK = threading.Lock()
-PENDING_ACTIONS = {}
-CACHE_TTL = 20.0
-CACHE_LOCK = threading.Lock()
-SHEET_CACHE = {}
+APP_PIN = os.environ.get("APP_PIN", "1110")
+GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL", "").strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 
-def invalidate_sheet_cache(sheet=None):
-    with CACHE_LOCK:
-        if sheet is None:
-            SHEET_CACHE.clear()
-        else:
-            SHEET_CACHE.pop(str(sheet).strip(), None)
+_CACHE_LOCK = threading.Lock()
+_SHEET_CACHE = {}
+CACHE_TTL = 25
 
-def col(row, idx):
-    return next(itertools.islice(row, idx, idx + 1), "")
-
-def norm_date(val):
-    s = str(val).strip()
-    if "T" in s and s.endswith("Z"):
-        try:
-            dt = datetime.fromisoformat(s.replace("Z", "+00:00")) + timedelta(hours=8)
-            return dt.strftime("%Y-%m-%d")
-        except Exception:
-            pass
-    m = re.search(r"(\d{4})[-/\s](\d{1,2})[-/\s](\d{1,2})", s)
-    return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else s
+def get_hk_now():
+    return datetime.now(pytz.timezone("Asia/Hong_Kong"))
 
 def norm_dt_str(val):
-    s = str(val).strip()
+    s = str(val or "").strip()
+    if not s:
+        return ""
     m_iso = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", s)
     if m_iso:
-        dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
-        return dt.strftime("%Y-%m-%d %H:%M")
+        try:
+            dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
+            return dt.strftime("%Y-%m-%d %H:%M")
+        except Exception:
+            pass
     m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}))?", s)
     if m:
         hh = int(m.group(4)) if m.group(4) else 23
@@ -57,110 +51,65 @@ def norm_dt_str(val):
         return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d} {hh:02d}:{mm:02d}"
     return s
 
-def parse_num(val):
-    m = re.search(r"[-+]?[\d.]+", str(val))
-    return float(m.group()) if m else 0.0
+def col(r, i):
+    return r[i] if isinstance(r, list) and len(r) > i else ""
 
-def fetch_sheet(name):
-    key = str(name).strip()
-    now = time.monotonic()
-    with CACHE_LOCK:
-        cached = SHEET_CACHE.get(key)
-        if cached and (now - cached[0]) < CACHE_TTL:
-            return name, list(cached[1])
+def invalidate_cache(sheet_name=None):
+    with _CACHE_LOCK:
+        if sheet_name:
+            _SHEET_CACHE.pop(sheet_name, None)
+        else:
+            _SHEET_CACHE.clear()
+
+def fetch_sheet(sheet_name, force=False):
+    if not GAS_WEBAPP_URL:
+        return None, []
+    now = time.time()
+    if not force:
+        with _CACHE_LOCK:
+            cached = _SHEET_CACHE.get(sheet_name)
+            if cached and (now - cached[0] < CACHE_TTL):
+                return cached[1], cached[2]
     try:
-        params = {"action": "get_cal"} if name == "Calendar" else {"sheet": name}
-        r = requests.get(GAS_WEBAPP_URL, params=params, timeout=12)
-        if r.status_code == 200:
-            d = r.json()
-            if name == "Calendar":
-                rows = d.get("events", []) if isinstance(d, dict) else []
-            elif isinstance(d, list):
-                rows = d
-            elif isinstance(d, dict):
-                rows = d.get("values") or d.get("data") or []
-            else:
-                rows = []
-            with CACHE_LOCK:
-                SHEET_CACHE[key] = (time.monotonic(), list(rows))
-            return name, list(rows)
+        r = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=12)
+        d = r.json()
+        rows = d.get("rows", []) if isinstance(d, dict) else []
+        actual = d.get("sheet", sheet_name) if isinstance(d, dict) else sheet_name
+        with _CACHE_LOCK:
+            _SHEET_CACHE[sheet_name] = (now, actual, rows)
+        return actual, rows
     except Exception:
-        pass
-    return name, []
+        with _CACHE_LOCK:
+            cached = _SHEET_CACHE.get(sheet_name)
+            if cached:
+                return cached[1], cached[2]
+        return None, []
 
-def read_all_sheets():
-    sheets = ["Maintenance", "Purchasing", "Inventory", "ops_logs", "Calendar", "TO-DO"]
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        return dict(ex.map(fetch_sheet, sheets))
+def fetch_sheets_parallel(names):
+    res = {}
+    with ThreadPoolExecutor(max_workers=len(names)) as ex:
+        futs = {ex.submit(fetch_sheet, n): n for n in names}
+        for f in futs:
+            n = futs[f]
+            try:
+                res[n] = f.result()
+            except Exception:
+                res[n] = (None, [])
+    return res
 
-def write_rows(sheet, rows):
-    with WRITE_LOCK:
-        try:
-            if not rows: return True
-            invalidate_sheet_cache(sheet)
-            res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet, "rows": rows}, timeout=15)
-            invalidate_sheet_cache(sheet)
-            return res.status_code == 200
-        except Exception:
-            return False
-
-def get_sorted_todos(todo_rows=None):
-    if todo_rows is None:
-        _, todo_rows = fetch_sheet("TO-DO")
-    hk_today = datetime.now(pytz.timezone("Asia/Hong_Kong")).strftime("%Y-%m-%d")
-    latest_map = {}
-    for idx, r in enumerate(todo_rows or [], start=1):
-        if not isinstance(r, list) or len(r) < 2: continue
-        c0, task_txt = str(col(r, 0)).strip(), str(col(r, 1)).strip()
-        if c0.startswith("執行時間") or task_txt.startswith("事項內容") or not task_txt: continue
-        status = str(col(r, 2)).strip().lower() or "todo"
-        dt_s = norm_dt_str(c0)
-        created_s = str(col(r, 3)).strip()
-        key = f"{dt_s}|{task_txt}"
-        latest_map[key] = {"row_index": idx, "due": dt_s, "task": task_txt, "status": status, "created": created_s}
-
-    def _todo_sort_key(x):
-        d = x["due"]
-        if not d:
-            return (1, "", x["row_index"])
-        d_day = d[:10]
-        if d_day <= hk_today:
-            return (0, d, x["row_index"])
-        return (2, d, x["row_index"])
-
-    valid_items = [v for v in latest_map.values() if v["status"] != "deleted"]
-    active = [v for v in valid_items if v["status"] != "done"]
-    done_list = [v for v in valid_items if v["status"] == "done"]
-    active.sort(key=_todo_sort_key)
-    return (active + done_list[-6:])[:30]
-
-def exec_cal_action(payload):
-    with WRITE_LOCK:
-        try:
-            invalidate_sheet_cache("Calendar")
-            res = requests.post(GAS_WEBAPP_URL, json=payload, timeout=15)
-            invalidate_sheet_cache("Calendar")
-            d = res.json() if res.status_code == 200 else {}
-            if d.get("ok"): return True, ""
-            return False, d.get("error") or f"HTTP {res.status_code}"
-        except Exception as ex:
-            return False, str(ex)
-
-def push_ops_log(role, txt, ts_str, note="chat"):
-    clean_txt = str(txt).strip()[:1500]
-    invalidate_sheet_cache("ops_logs")
-    threading.Thread(target=write_rows, args=("ops_logs", [[role, clean_txt, ts_str, note]]), daemon=True).start()
-
-def get_recent_ops_chat(logs_rows):
-    valid = []
-    for r in reversed(logs_rows or []):
-        if not isinstance(r, list) or len(r) < 2: continue
-        if str(col(r, 3)).strip() == "clear": break
-        role = "用戶" if str(col(r, 0)).strip() == "u" else "秘書"
-        valid.append(f"{role}: {str(col(r, 1)).strip()}")
-        if len(valid) >= 12: break
-    return "\n".join(reversed(valid))
+def write_rows(sheet_name, rows):
+    if not GAS_WEBAPP_URL or not rows:
+        return False
+    try:
+        r = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet_name, "rows": rows}, timeout=15)
+        ok = r.status_code == 200 and r.json().get("ok", False)
+        if ok:
+            invalidate_cache(sheet_name)
+        return ok
+    except Exception:
+        return False
 # === [PART 1/6] END ===
+
 
 
 
@@ -911,15 +860,15 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
 
 
 
-
-
 # === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：預設Land To-Do頁、雙主頁簽切換、拖曳手柄⠿上下拉推調序、修改與雙向勾選）
+# 功能：前端JS引擎（A段：主頁切換與Stat抽屜，並從獨立模組 ops_todo_module 注入 To-Do 引擎）
+from ops_todo_module import OPS_TODO_JS
+
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
-let savedMsgs = [];
-try { savedMsgs = JSON.parse(localStorage.getItem("cf_recent_msgs") || "[]"); } catch(e) { savedMsgs = []; }
+let savedMsgs = new Array();
+try { savedMsgs = JSON.parse(localStorage.getItem("cf_recent_msgs") || "[]"); } catch(e) { savedMsgs = new Array(); }
 function saveLocalMsgs(){ try { localStorage.setItem("cf_recent_msgs", JSON.stringify(savedMsgs.slice(-10))); } catch(e) {} }
 function copySilent(txt, onDone){
   if(!txt) return;
@@ -963,132 +912,8 @@ function toggleStatDrawer(){
   dr.style.display = isOpen ? "none" : "flex";
   ab.classList.toggle("top-bd", isOpen);
 }
-function splitTodoDisplay(raw){
-  let s=String(raw||"").trim().replace(/^(\\d)號/, "0$1號");
-  let m=s.match(/^(\\d{2}號\\s*星期[一二三四五六日天])\\s*(.*)$/);
-  if(m) return {prefix: m[1].replace(/\\s+/g, " "), title: m[2] || ""};
-  return {prefix: "", title: s};
-}
-function _tdKey(it){ return (it.due || "") + "|" + (it.task || ""); }
-function applySavedTodoOrder(list){
-  let ord=[];
-  try{ ord=JSON.parse(localStorage.getItem("cf_todo_order")||"[]"); }catch(e){ ord=[]; }
-  if(!Array.isArray(ord)||!ord.length) return list;
-  let active=list.filter(x=>x.status!=="done");
-  let done=list.filter(x=>x.status==="done");
-  active.sort((a,b)=>{
-    let ia=ord.indexOf(_tdKey(a)), ib=ord.indexOf(_tdKey(b));
-    if(ia===-1&&ib===-1) return 0;
-    if(ia===-1) return 1;
-    if(ib===-1) return -1;
-    return ia-ib;
-  });
-  return active.concat(done);
-}
-function saveTodoDomOrder(){
-  let keys=Array.from(document.querySelectorAll("#todoList .td-item")).map(el=>el.dataset.key).filter(Boolean);
-  try{ localStorage.setItem("cf_todo_order", JSON.stringify(keys)); }catch(e){}
-}
-function bindTodoDrag(box,row,handle){
-  let dragging=false,startY=0;
-  function onMove(clientY){
-    if(!dragging) return;
-    row.style.transform="translateY("+(clientY-startY)+"px)";
-    let siblings=Array.from(box.querySelectorAll(".td-item:not(.td-dragging)"));
-    for(let sib of siblings){
-      let rect=sib.getBoundingClientRect();
-      if(clientY<rect.top+rect.height/2){ box.insertBefore(row,sib); startY=clientY; row.style.transform="translateY(0)"; return; }
-    }
-    box.appendChild(row); startY=clientY; row.style.transform="translateY(0)";
-  }
-  function onEnd(){
-    if(!dragging) return;
-    dragging=false; row.classList.remove("td-dragging"); row.style.transform=""; row.style.zIndex="";
-    saveTodoDomOrder();
-  }
-  handle.addEventListener("touchstart",e=>{e.stopPropagation();dragging=true;startY=e.touches[0].clientY;row.classList.add("td-dragging");row.style.zIndex="20";},{passive:true});
-  handle.addEventListener("touchmove",e=>{if(dragging){e.preventDefault();onMove(e.touches[0].clientY);}},{passive:false});
-  handle.addEventListener("touchend",onEnd);
-  handle.addEventListener("mousedown",e=>{
-    e.stopPropagation();e.preventDefault();dragging=true;startY=e.clientY;row.classList.add("td-dragging");row.style.zIndex="20";
-    let mm=ev=>onMove(ev.clientY);
-    let mu=()=>{window.removeEventListener("mousemove",mm);window.removeEventListener("mouseup",mu);onEnd();};
-    window.addEventListener("mousemove",mm);window.addEventListener("mouseup",mu);
-  });
-}
-function renderTodoItems(list){
-  let box=document.getElementById("todoList");
-  if(!list.length){box.innerHTML="<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>";return;}
-  list=applySavedTodoOrder(list);
-  box.innerHTML="";
-  let tdPref=getTodayPrefix(),tdYmd=getTodayYMD();
-  list.forEach(it=>{
-    let isDone=it.status==="done";
-    let parts=splitTodoDisplay(it.task);
-    let isToday=(parts.prefix&&parts.prefix.startsWith(tdPref))||(it.due&&String(it.due||"").startsWith(tdYmd));
-    let row=document.createElement("div");
-    row.className="td-item"+(isToday&&!isDone?" today":"")+(isDone?" done":"");
-    row.dataset.key=_tdKey(it);
-    row.innerHTML="<span class='td-drag' title='按住上下拖曳排序' style='cursor:grab;opacity:.55;padding:2px 4px;font-size:16px;user-select:none;touch-action:none'>⠿</span><div class='td-chk'>"+(isDone?"✅":"⬜")+"</div>"+(parts.prefix?"<div class='td-prefix'></div>":"")+"<div class='td-title'></div><button class='td-edit' title='修改'>✏️</button>";
-    if(parts.prefix) row.querySelector(".td-prefix").innerText=parts.prefix;
-    row.querySelector(".td-title").innerText=parts.title;
-    let dragEl=row.querySelector(".td-drag");
-    dragEl.onclick=e=>e.stopPropagation();
-    bindTodoDrag(box,row,dragEl);
-    let editBtn=row.querySelector(".td-edit");
-    editBtn.onclick=async(e)=>{
-      e.stopPropagation();
-      let newTxt=prompt("修改待辦內容（如輸入新日期/星期會自動更新排序）：",it.task);
-      if(newTxt===null)return;
-      newTxt=newTxt.trim();
-      if(!newTxt||newTxt===it.task)return;
-      editBtn.innerText="⏳";
-      try{
-        let r=await fetch("/api/cf_todo_edit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,old_due:it.due,old_task:it.task,new_text:newTxt,status:isDone?"done":"todo",created:it.created})});
-        let d=await r.json();
-        if(!r.ok||d.error)throw new Error(d.error||"修改失敗");
-        renderTodoItems(d.todos||[]);
-      }catch(err){editBtn.innerText="✏️";alert("⚠️ "+err.message);}
-    };
-    row.onclick=async()=>{
-      isDone=!isDone;
-      row.classList.toggle("done",isDone);
-      row.classList.toggle("today",isToday&&!isDone);
-      row.querySelector(".td-chk").innerText=isDone?"✅":"⬜";
-      await fetch("/api/cf_todo_toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,row_index:it.row_index,due:it.due,task:it.task,status:isDone?"done":"todo",created:it.created})});
-    };
-    box.appendChild(row);
-  });
-}
-async function openTodoModal(){
-  let box=document.getElementById("todoList"),hd=document.getElementById("todoHdTitle");
-  let now=new Date();
-  if(hd) hd.innerText="📌 To-Do "+now.getFullYear()+"-"+(now.getMonth()+1)+"-"+now.getDate();
-  box.innerHTML="⏳ 載入中...";
-  try{
-    let r=await fetch("/api/cf_todos?pin="+encodeURIComponent(pin||""));
-    let d=await r.json();
-    renderTodoItems(d.todos||[]);
-  }catch(e){box.innerHTML="⚠️ 載入失敗："+e.message;}
-}
-async function addTodoInModal(){
-  let inp=document.getElementById("tdInp"),btn=document.getElementById("tdAddBtn"),val=inp.value.trim();
-  if(!val||btn.disabled)return;
-  btn.disabled=true;let sec=0;btn.innerText="⏳ 0s";
-  let iv=setInterval(()=>{sec++;btn.innerText="⏳ "+sec+"s";},1000);
-  try{
-    let r=await fetch("/api/cf_todo_add",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val})});
-    let d=await r.json();
-    clearInterval(iv);btn.disabled=false;btn.innerText="➕ 新增";
-    if(!r.ok||d.error)throw new Error(d.error||"新增失敗");
-    inp.value="";
-    renderTodoItems(d.todos||[]);
-  }catch(e){clearInterval(iv);btn.disabled=false;btn.innerText="➕ 新增";alert("⚠️ "+e.message);}
-}
-"""
+""" + OPS_TODO_JS
 # === [PART 5B/6] END ===
-
-
 
 
 
@@ -1139,7 +964,10 @@ HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 
 
 # === [PART 6/6] START ===
-# 功能：OPS 檔案夾 PNG 圖示動態生成、純白 PWA Manifest、Flask 路由（含無日期To-Do、/api/cf_todo_edit修改與防503保底）
+# 功能：OPS 檔案夾 PNG 圖示動態生成、純白 PWA Manifest、Flask 路由與掛載獨立 To-Do 模組藍圖
+from ops_todo_module import ops_todo_bp
+app.register_blueprint(ops_todo_bp)
+
 def build_ops_png():
     import zlib, struct
     w, h = 192, 192
@@ -1170,43 +998,6 @@ def check_pin(req_pin):
     expected = str(APP_PIN or "").strip()
     return (not expected) or (str(req_pin or "").strip() == expected)
 
-def _parse_ops_todos(txt, hk_now):
-    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
-    wk_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
-    cal_map = []
-    for i in range(8):
-        d = hk_now + timedelta(days=i)
-        tag = "今日" if i == 0 else ("明日" if i == 1 else ("後日" if i == 2 else ""))
-        cal_map.append(f"{tag} {d.strftime('%Y-%m-%d')} = {d.day:02d}號 {wk_zh[d.weekday()]}".strip())
-    sys_p = (
-        '你係隨手待辦記錄員。嚴格遵守：\n'
-        '1. 只忠實記錄用戶明確寫出的事項，嚴禁自行腦補、延伸或拆分成未提及的步驟。\n'
-        '2. 是否有日期時間判斷（極重要！）：\n'
-        '   - 若用戶**有提及**日期、星期或時間（如「今日、聽日、今晚、星期三、5號、下晝」），必須對照「未來7日精準日曆」換算，task 統一為兩位數日期「XX號 星期幾 事項」，due 填「YYYY-MM-DD HH:MM」。\n'
-        '   - 若用戶**完全沒有提及**任何日期、星期或時間（例如只打「掉單」、「訂貨」、「洗冷氣」），代表無限期事項：**due 必須留空字串 ""，task 必須原汁原味保留用戶文字（絕不強加日期或星期！）**。\n'
-        '輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM 或空字串","task":"事項內容"}]}。'
-    )
-    items = []
-    try:
-        user_p = f"目前香港時間：{ts_full}\n未來7日精準日曆：\n" + "\n".join(cal_map) + f"\n用戶輸入：{txt}"
-        res = call_ai(user_p, sys_p, None, as_json=True)
-        items = res.get("todos") or []
-    except Exception:
-        items = []
-
-    if not items:
-        has_time = bool(re.search(r"(\d{1,2}號|星期[一二三四五六日天]|今日|明日|聽日|後日|今晚|聽晚|朝早|中午|下午|下晝|傍晚)", txt))
-        if has_time:
-            today_prefix = f"{hk_now.day:02d}號 {wk_zh[hk_now.weekday()]}"
-            fb_task = txt if re.match(r"^\d{1,2}號", txt) else f"{today_prefix} {txt}"
-            items = [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": fb_task}]
-        else:
-            items = [{"due": "", "task": txt}]
-    return items
-
-def _get_ops_todos_filtered():
-    return [t for t in get_sorted_todos() if t.get("status") != "deleted"]
-
 @app.route("/icon.png")
 def ops_icon():
     from flask import Response
@@ -1226,72 +1017,15 @@ def index():
 
 @app.route("/api/cf_dash")
 def api_cf_dash():
-    if not check_pin(request.args.get("pin")): return jsonify({"error": "Unauthorized"}), 401
-    return jsonify({"ok": True})
-
-@app.route("/api/cf_todos")
-def api_cf_todos():
-    if not check_pin(request.args.get("pin")): return jsonify({"error": "Unauthorized"}), 401
-    return jsonify({"todos": _get_ops_todos_filtered()})
-
-@app.route("/api/cf_todo_add", methods=["POST"])
-def api_cf_todo_add():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
-    txt = str(data.get("text", "")).strip()
-    if not txt: return jsonify({"error": "請輸入待辦事項"}), 400
-    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
-    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
-    try:
-        items = _parse_ops_todos(txt, hk_now)
-        rows = [[it.get("due", ""), it.get("task", txt), "todo", ts_full] for it in items if it.get("task")]
-        if not write_rows("TO-DO", rows):
-            return jsonify({"error": "寫入 TO-DO 分頁失敗，請確認試算表已有 TO-DO 分頁"}), 500
-        return jsonify({"todos": _get_ops_todos_filtered()})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-@app.route("/api/cf_todo_edit", methods=["POST"])
-def api_cf_todo_edit():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
-    new_txt = str(data.get("new_text", "")).strip()
-    if not new_txt: return jsonify({"error": "內容不可為空"}), 400
-    old_due = str(data.get("old_due", "")).strip()
-    old_task = str(data.get("old_task", "")).strip()
-    status = "done" if str(data.get("status", "")).strip() == "done" else "todo"
-    created = str(data.get("created", "")).strip()
-    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
-    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
-    try:
-        rows = []
-        if old_task:
-            rows.append([old_due, old_task, "deleted", created])
-        items = _parse_ops_todos(new_txt, hk_now)
-        for it in items:
-            if it.get("task"):
-                rows.append([it.get("due", ""), it.get("task"), status, created or ts_full])
-        write_rows("TO-DO", rows)
-        return jsonify({"todos": _get_ops_todos_filtered()})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-@app.route("/api/cf_todo_toggle", methods=["POST"])
-def api_cf_todo_toggle():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
-    new_status = "done" if str(data.get("status", "")).strip() == "done" else "todo"
-    due_s = str(data.get("due", "")).strip()
-    task_s = str(data.get("task", "")).strip()
-    created_s = str(data.get("created", "")).strip()
-    if task_s:
-        write_rows("TO-DO", [[due_s, task_s, new_status, created_s]])
+    if not check_pin(request.args.get("pin")):
+        return jsonify({"error": "Unauthorized"}), 401
     return jsonify({"ok": True})
 
 @app.route("/api/cf_chat", methods=["POST"])
 def api_cf_chat():
     data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")): return jsonify({"error": "Unauthorized"}), 401
+    if not check_pin(data.get("pin")):
+        return jsonify({"error": "Unauthorized"}), 401
     try:
         rep = process_message("cf_admin", data.get("text", ""), data.get("imgs", []), data.get("mode", "chat"))
         return jsonify({"reply": rep})
@@ -1302,9 +1036,6 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 6/6] END ===
-
-
-
 
 
 
