@@ -816,12 +816,10 @@ def process_message(user_id, text, img_b64_list=None, mode="chat"):
 
 
 
-
-
 # === [PART 5A/6] START ===
-# 功能：前端自適應雙主題網頁（10px俐落小圓角、To-Do字距拉鬆、預設Land To-Do頁、Record頁與可收合Stat抽屜）
-HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#ffffff"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="Ops">
+# 功能：前端自適應雙主題網頁（10px俐落小圓角、預設Land To-Do頁、精簡Tools/OK/Del操作列與Tools彈窗）
+HTML_HEAD = r"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="Ops">
 <link rel="icon" type="image/png" href="/icon.png"><link rel="manifest" href="/manifest.json">
 <script>if(window.matchMedia("(hover: hover) and (pointer: fine)").matches || navigator.maxTouchPoints===0){document.documentElement.classList.add("is-pc");}</script>
 <title>Ops</title><style>
@@ -836,12 +834,11 @@ body{margin:0;padding:0;width:100%;height:100dvh;height:100%;min-height:-webkit-
 .msg{max-width:92%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;line-height:1.5;font-size:14.5px;font-family:"PingFang HK","Noto Sans CJK TC","Microsoft JhengHei",monospace;font-variant-numeric:tabular-nums;word-break:break-word;overflow-wrap:anywhere;cursor:pointer}
 .u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;color:#f8fafc;border:1px solid #334155}
 .ts{display:block;font-size:11px;opacity:.65;text-align:right;margin-top:4px;font-family:-apple-system,sans-serif}
-.stat-drawer{flex-shrink:0;width:100%;display:none;gap:5px;padding:6px 8px 2px;background:#1e293b;border-top:1px solid #334155}
-.bar{flex-shrink:0;width:100%;display:none;gap:4px;padding:6px 8px 4px;background:#1e293b;align-items:center}
+.bar{flex-shrink:0;width:100%;display:none;gap:6px;padding:6px 8px 4px;background:#1e293b;align-items:center}
 .bar.top-bd{border-top:1px solid #334155}
-.chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:none;padding:0 3px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.chip{flex:1;min-width:0;height:34px;display:inline-flex;align-items:center;justify-content:center;background:#334155;color:#fff;border:none;padding:0 6px;border-radius:10px;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
-.ico-btn{height:34px;padding:0 9px;font-size:16px;cursor:pointer;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:10px;color:#fff}
+.ico-btn{height:34px;padding:0 10px;font-size:16px;cursor:pointer;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:10px;color:#fff}
 .inp{flex-shrink:0;width:100%;display:none;gap:6px;padding:4px 8px calc(10px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
 input[type=text]{flex:1;min-width:0;height:40px;padding:0 12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
 button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 16px;border-radius:10px;font-weight:600;cursor:pointer}
@@ -856,9 +853,13 @@ button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1p
 .td-title{flex:1;min-width:0;font-size:15px;font-weight:600;color:#f8fafc;word-break:break-word}
 .td-edit{background:transparent;border:1px solid #475569;color:#cbd5e1;border-radius:8px;padding:4px 8px;font-size:13px;cursor:pointer;flex-shrink:0}
 .td-item.done{opacity:.45;text-decoration:line-through}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;align-items:center;justify-content:center;padding:14px;z-index:50}
+.modal{width:100%;max-width:460px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:14px;display:flex;flex-direction:column;overflow:hidden}
+.modal-hd{padding:12px 14px;border-bottom:1px solid #334155;display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px}
+.modal-bd{padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 html.is-pc,html.is-pc body{background:#f1f5f9 !important;color:#0f172a !important}
 html.is-pc .app-shell{background:#ffffff !important;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0}
-html.is-pc .top-bar,html.is-pc .stat-drawer,html.is-pc .bar,html.is-pc .inp{background:#f8fafc !important;border-color:#e2e8f0 !important}
+html.is-pc .top-bar,html.is-pc .bar,html.is-pc .inp,html.is-pc .modal,html.is-pc .modal-hd{background:#f8fafc !important;border-color:#e2e8f0 !important;color:#0f172a !important}
 html.is-pc #chat,html.is-pc #todoView{background:#ffffff !important;color:#0f172a !important}
 html.is-pc .nav-tab,html.is-pc .ico-btn,html.is-pc input[type=text]{background:#ffffff !important;color:#0f172a !important;border-color:#cbd5e1 !important}
 html.is-pc .nav-tab.active{background:#9a5b13 !important;color:#fef3c7 !important;border-color:#d97706 !important}
@@ -887,16 +888,9 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
   <div class="td-bd" id="todoList">⏳ 載入中...</div>
 </div>
 <div id="chat"></div>
-<div class="stat-drawer" id="statDrawer">
-  <button class="chip" onclick="runStat('本月統計')">📊 本月統計</button>
-  <button class="chip" onclick="runStat('日程')">📅 日程</button>
-  <button class="chip" onclick="runStat('庫存')">📦 庫存</button>
-</div>
 <div class="bar top-bd" id="actBar">
   <label class="ico-btn" title="上傳單據相片">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
-  <button class="chip" onclick="toggleStatDrawer()">📊 Stat</button>
-  <button class="chip" onclick="fillTpl('m')">🔧 維修</button>
-  <button class="chip" onclick="fillTpl('p')">🛒 採購</button>
+  <button class="chip" onclick="openOpsTools()">🧰 Tools</button>
   <button class="chip ok" onclick="quick('ok')">✅ OK</button>
   <button class="chip" onclick="quick('取消')">🗑️ Del</button>
 </div>
@@ -905,17 +899,30 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
   <button class="send" onclick="sendMsg('chat')">發送</button>
 </div>
 </div>
+<div class="modal-bg" id="opsToolsModal" onclick="if(event.target===this)closeOpsTools()">
+  <div class="modal">
+    <div class="modal-hd"><span>🧰 Tools</span><button class="td-edit" id="opsTagModeBtn" style="margin-left:auto" onclick="toggleOpsTagManage()">⚙️ 管理</button><button class="td-edit" onclick="closeOpsTools()">✕</button></div>
+    <div class="modal-bd">
+      <input type="text" id="opsToolsSearch" placeholder="🔍 Search Tools..." oninput="renderOpsToolsGrid()">
+      <div id="opsToolsCatBar" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:2px"></div>
+      <div id="opsToolsList"></div>
+    </div>
+  </div>
+</div>
 """
 # === [PART 5A/6] END ===
 
 
 
 
-# === [PART 5B/6] START ===
-# 功能：前端JS引擎（A段：主頁切換與Stat抽屜，並從獨立模組 ops_todo_module 注入 To-Do 引擎）
-from ops_todo_module import OPS_TODO_JS
 
-HTML_JS_1 = """<script>
+
+# === [PART 5B/6] START ===
+# 功能：前端JS引擎（A段：主頁切換、輕點氣泡複製與安全注入 ops_todo_module 及 ops_tag_module 引擎）
+from ops_todo_module import OPS_TODO_JS
+from ops_tag_module import OPS_TAG_JS
+
+HTML_JS_1 = r"""<script>
 let pin = localStorage.getItem("cf_pin") || prompt("請輸入 Ops PIN 密碼：");
 if(pin) localStorage.setItem("cf_pin", pin);
 let savedMsgs = new Array();
@@ -952,18 +959,10 @@ function switchTab(tab){
   document.getElementById("chat").style.display = isTodo ? "none" : "flex";
   document.getElementById("actBar").style.display = isTodo ? "none" : "flex";
   document.getElementById("inpBar").style.display = isTodo ? "none" : "flex";
-  document.getElementById("statDrawer").style.display = "none";
-  document.getElementById("actBar").classList.add("top-bd");
   if(isTodo) openTodoModal();
   else { let c=document.getElementById("chat"); c.scrollTop=c.scrollHeight; }
 }
-function toggleStatDrawer(){
-  let dr = document.getElementById("statDrawer"), ab = document.getElementById("actBar");
-  let isOpen = dr.style.display === "flex";
-  dr.style.display = isOpen ? "none" : "flex";
-  ab.classList.toggle("top-bd", isOpen);
-}
-""" + OPS_TODO_JS
+""" + f"\nwindow.eval({json.dumps(OPS_TODO_JS + chr(10) + OPS_TAG_JS)});\n"
 # === [PART 5B/6] END ===
 
 
@@ -971,15 +970,9 @@ function toggleStatDrawer(){
 
 
 # === [PART 5C/6] START ===
-# 功能：前端JS引擎（B段：Stat抽屜執行收合、自動切回Record頁、圖片壓縮、發送請求與預設Land To-Do頁）
-HTML_JS_2 = """
-function runStat(t){
-  document.getElementById("statDrawer").style.display="none";
-  document.getElementById("actBar").classList.add("top-bd");
-  quick(t);
-}
+# 功能：前端JS引擎（B段：自動切回Record頁、圖片壓縮、發送請求、同步雲端捷徑與預設Land To-Do頁）
+HTML_JS_2 = r"""
 function quick(t){switchTab("record");document.getElementById("txt").value=t;sendMsg("chat");}
-function fillTpl(type){switchTab("record");let inp=document.getElementById("txt");inp.value=type==="m"?"維修部門： | 項目： | 位置： | 費用： | 維修人：":"採購部門： | 項目： | 數量： | 單價： | 總金額： | 入庫：";inp.focus();}
 function compressImg(file){return new Promise(res=>{let fr=new FileReader();fr.onload=()=>{let img=new Image();img.onload=()=>{let w=img.width,h=img.height,max=1280;if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max;}else{w=Math.round(w*max/h);h=max;}}let cv=document.createElement("canvas");cv.width=w;cv.height=h;cv.getContext("2d").drawImage(img,0,0,w,h);res({mime:"image/jpeg",data:cv.toDataURL("image/jpeg",0.75).split(",").pop()});};img.src=fr.result;};fr.readAsDataURL(file);});}
 async function sendMsg(mode="chat"){
   switchTab("record");
@@ -1002,6 +995,7 @@ async function sendMsg(mode="chat"){
 addMsg("🏢 Ops 已就緒","b");
 savedMsgs.slice(-10).forEach(m=>addMsg(m.text,m.role,m.tm));
 checkAuth();
+loadOpsCloudTags();
 switchTab("todo");
 </script></body></html>"""
 
@@ -1012,12 +1006,12 @@ HTML_CF = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 
 
 
-
-
 # === [PART 6/6] START ===
-# 功能：OPS 檔案夾 PNG 圖示動態生成、純白 PWA Manifest、Flask 路由與掛載獨立 To-Do 模組藍圖
+# 功能：OPS 檔案夾 PNG 圖示動態生成、純白 PWA Manifest、Flask 路由與掛載獨立 To-Do 及 Tag 模組藍圖
 from ops_todo_module import ops_todo_bp
+from ops_tag_module import ops_tag_bp
 app.register_blueprint(ops_todo_bp)
+app.register_blueprint(ops_tag_bp)
 
 def build_ops_png():
     import zlib, struct
@@ -1087,7 +1081,6 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 6/6] END ===
-
 
 
 
